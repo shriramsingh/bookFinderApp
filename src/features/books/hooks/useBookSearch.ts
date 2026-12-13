@@ -4,8 +4,10 @@ import {
   API_SORT_VALUES,
   BookSortOption,
   LANGUAGE_ALL_VALUE,
+  PAGINATION_CONFIG,
   SEARCH_CONFIG,
   STRINGS,
+  TOPIC_ALL_VALUE,
 } from '../../../constants';
 import {
   AppApiError,
@@ -23,15 +25,21 @@ import { fetchBooks } from '../api/booksApi';
 import { Book, BookPage } from '../types/book.types';
 import { BookQueryCache, createBookQueryCache } from '../utils/bookQueryCache';
 import {
+  applyLocalFallbackFilters,
   buildBookSearchSignature,
+  buildBookWorkKey,
   dedupeBooks,
+  normalizeLanguageFilter,
+  normalizeTopicFilter,
   parseBookSearchQuery,
+  resolveQueryFallbackPlan,
   sortBooksById,
 } from '../utils/bookSearchHelpers';
 
 export interface BookSearchFilters {
   sort: BookSortOption;
   language: string;
+  topic?: string;
 }
 
 export interface UseBookSearchResult {
@@ -41,9 +49,13 @@ export interface UseBookSearchResult {
   setSort: (value: BookSortOption) => void;
   language: string;
   setLanguage: (value: string) => void;
+  topic: string;
+  setTopic: (value: string) => void;
   applyFilters: (filters: BookSearchFilters) => void;
+  clearToolbarFilters: () => void;
   books: Book[];
   totalCount: number;
+  duplicatesRemoved: number;
   hasNextPage: boolean;
   isInitialLoading: boolean;
   isRefreshing: boolean;
@@ -75,7 +87,19 @@ const OFFLINE_ERROR_STATE: UiErrorState = {
 export function useBookSearch(): UseBookSearchResult {
   const [searchQuery, setSearchQuery] = useState('');
   const [sort, setSort] = useState<BookSortOption>(API_SORT_VALUES.POPULAR);
-  const [language, setLanguage] = useState<string>(LANGUAGE_ALL_VALUE);
+  const [rawLanguage, setRawLanguage] = useState<string>(LANGUAGE_ALL_VALUE);
+  const [rawTopic, setRawTopic] = useState<string>(TOPIC_ALL_VALUE);
+
+  const language = normalizeLanguageFilter(rawLanguage);
+  const topic = normalizeTopicFilter(rawTopic);
+
+  const setLanguage = useCallback((value: string) => {
+    setRawLanguage(normalizeLanguageFilter(value));
+  }, []);
+
+  const setTopic = useCallback((value: string) => {
+    setRawTopic(normalizeTopicFilter(value));
+  }, []);
 
   const trimmedQuery = searchQuery.trim();
   const rawDebouncedQuery = useDebounce(
@@ -88,6 +112,7 @@ export function useBookSearch(): UseBookSearchResult {
 
   const [books, setBooks] = useState<Book[]>([]);
   const [totalCount, setTotalCount] = useState(0);
+  const [duplicatesRemoved, setDuplicatesRemoved] = useState(0);
   const [nextPage, setNextPage] = useState<number | null>(null);
   const [isInitialLoading, setIsInitialLoading] = useState(true);
   const [isRefreshing, setIsRefreshing] = useState(false);
@@ -106,11 +131,16 @@ export function useBookSearch(): UseBookSearchResult {
   const isFetchingMoreRef = useRef(false);
   const loadedPagesRef = useRef<Set<number>>(new Set());
   const seenIdsRef = useRef<Set<number>>(new Set());
+  const seenWorkKeysRef = useRef<Set<string>>(new Set());
+  const duplicatesRemovedRef = useRef(0);
   const booksRef = useRef<Book[]>([]);
+  const totalCountRef = useRef(0);
   const activeSignatureRef = useRef<string | null>(null);
   const completedSignatureRef = useRef<string | null>(null);
   const abortedBeforeCompletionRef = useRef(false);
   const isLocalSortFallbackRef = useRef(false);
+  const isLocalLanguageFallbackRef = useRef(false);
+  const isLocalTopicFallbackRef = useRef(false);
   const hasActiveFiltersRef = useRef(false);
   const errorCodeRef = useRef<UiErrorState['code'] | null>(null);
   const wasOfflineRef = useRef(false);
@@ -123,11 +153,13 @@ export function useBookSearch(): UseBookSearchResult {
   const retryLoadMoreRef = useRef<() => void>(() => {});
 
   booksRef.current = books;
+  totalCountRef.current = totalCount;
   errorCodeRef.current = error?.code ?? null;
   hasActiveFiltersRef.current =
     trimmedQuery.length > 0 ||
     sort !== API_SORT_VALUES.POPULAR ||
-    language !== LANGUAGE_ALL_VALUE;
+    language !== LANGUAGE_ALL_VALUE ||
+    topic !== TOPIC_ALL_VALUE;
 
   const cancelInFlight = useCallback(() => {
     if (abortControllerRef.current) {
@@ -141,19 +173,25 @@ export function useBookSearch(): UseBookSearchResult {
       query: string,
       activeSort: BookSortOption,
       activeLanguage: string,
+      activeTopic: string,
       mode: 'initial' | 'refresh' | 'retry',
     ) => {
       cancelInFlight();
       requestSeqRef.current += 1;
       const currentSeq = requestSeqRef.current;
+      const normalizedLang = normalizeLanguageFilter(activeLanguage);
+      const normalizedTopic = normalizeTopicFilter(activeTopic);
       const signature = buildBookSearchSignature(
         query,
         activeSort,
-        activeLanguage,
+        normalizedLang,
+        normalizedTopic,
       );
 
       isFetchingMoreRef.current = false;
       isLocalSortFallbackRef.current = false;
+      isLocalLanguageFallbackRef.current = false;
+      isLocalTopicFallbackRef.current = false;
       setIsLoadingMore(false);
       setRefreshError(null);
       setLoadMoreError(null);
@@ -161,16 +199,23 @@ export function useBookSearch(): UseBookSearchResult {
       toast.hide('refresh-error');
       toast.hide('pagination-error');
       toast.hide('local-sort-fallback');
+      toast.hide('local-filter-fallback');
 
       if (mode === 'initial') {
         const cached = cacheRef.current?.get(signature);
         if (cached) {
           seenIdsRef.current = new Set(cached.seenIds);
+          seenWorkKeysRef.current = new Set(
+            cached.seenWorkKeys ?? cached.items.map(buildBookWorkKey),
+          );
+          const restoredDuplicates = cached.duplicatesRemoved ?? 0;
+          duplicatesRemovedRef.current = restoredDuplicates;
           loadedPagesRef.current = new Set(cached.loadedPages);
           activeSignatureRef.current = signature;
           completedSignatureRef.current = signature;
           setBooks(cached.items);
           setTotalCount(cached.totalCount);
+          setDuplicatesRemoved(restoredDuplicates);
           setNextPage(cached.nextPage);
           setIsInitialLoading(false);
           setIsRefreshing(false);
@@ -184,8 +229,10 @@ export function useBookSearch(): UseBookSearchResult {
           setIsInitialLoading(true);
         }
       } else {
+        duplicatesRemovedRef.current = 0;
         setBooks([]);
         setTotalCount(0);
+        setDuplicatesRemoved(0);
         setNextPage(null);
         setIsInitialLoading(true);
       }
@@ -196,22 +243,28 @@ export function useBookSearch(): UseBookSearchResult {
 
       try {
         const { search, ids } = parseBookSearchQuery(query);
-        const isCombinedIdSort =
-          activeSort !== API_SORT_VALUES.POPULAR &&
-          (Boolean(search) ||
-            Boolean(ids) ||
-            activeLanguage !== LANGUAGE_ALL_VALUE);
+        const hasQuery = Boolean(search) || Boolean(ids);
+        const hasLanguageFilter = normalizedLang !== LANGUAGE_ALL_VALUE;
+        const hasTopicFilter = Boolean(normalizedTopic);
+        const fallbackPlan = resolveQueryFallbackPlan({
+          hasQuery,
+          hasLanguageFilter,
+          hasTopicFilter,
+          sort: activeSort,
+        });
 
         let page: BookPage;
+        const initialLoadedPages: number[] = [SEARCH_CONFIG.INITIAL_PAGE];
         try {
           page = await fetchBooks({
             search,
             ids,
             page: SEARCH_CONFIG.INITIAL_PAGE,
-            languages: activeLanguage,
+            languages: normalizedLang,
+            topic: normalizedTopic || undefined,
             sort: activeSort,
             signal: controller.signal,
-            ...(isCombinedIdSort
+            ...(fallbackPlan.useFastCombinedBudget
               ? {
                   timeoutMs: API_CONFIG.COMBINED_SORT_TIMEOUT_MS,
                   skipTransientRetry: true,
@@ -220,7 +273,7 @@ export function useBookSearch(): UseBookSearchResult {
           });
         } catch (primaryErr) {
           const canFallback =
-            isCombinedIdSort &&
+            fallbackPlan.useFastCombinedBudget &&
             !isAbortError(primaryErr) &&
             !controller.signal.aborted &&
             currentSeq === requestSeqRef.current &&
@@ -231,32 +284,116 @@ export function useBookSearch(): UseBookSearchResult {
             throw primaryErr;
           }
 
-          const fallbackPage = await fetchBooks({
-            search,
-            ids,
-            page: SEARCH_CONFIG.INITIAL_PAGE,
-            languages: activeLanguage,
-            sort: API_SORT_VALUES.POPULAR,
-            signal: controller.signal,
-          });
-
           if (
-            currentSeq !== requestSeqRef.current ||
-            controller.signal.aborted
+            fallbackPlan.omitLanguagesOnFallback ||
+            fallbackPlan.omitTopicOnFallback
           ) {
-            return;
+            isLocalLanguageFallbackRef.current =
+              fallbackPlan.omitLanguagesOnFallback;
+            isLocalTopicFallbackRef.current = fallbackPlan.omitTopicOnFallback;
+            isLocalSortFallbackRef.current = fallbackPlan.omitSortOnFallback;
+
+            let cursorFallbackPage: number | null = SEARCH_CONFIG.INITIAL_PAGE;
+            let emptySkips = 0;
+            let collectedFallbackItems: Book[] = [];
+            let lastFallbackPage: BookPage | null = null;
+
+            while (cursorFallbackPage !== null) {
+              const fallbackPage = await fetchBooks({
+                search,
+                ids,
+                page: cursorFallbackPage,
+                languages: fallbackPlan.omitLanguagesOnFallback
+                  ? LANGUAGE_ALL_VALUE
+                  : normalizedLang,
+                topic: fallbackPlan.omitTopicOnFallback
+                  ? undefined
+                  : normalizedTopic || undefined,
+                sort: API_SORT_VALUES.POPULAR,
+                signal: controller.signal,
+              });
+
+              if (
+                currentSeq !== requestSeqRef.current ||
+                controller.signal.aborted
+              ) {
+                return;
+              }
+
+              if (cursorFallbackPage !== SEARCH_CONFIG.INITIAL_PAGE) {
+                initialLoadedPages.push(cursorFallbackPage);
+              }
+              lastFallbackPage = fallbackPage;
+              const matched = applyLocalFallbackFilters(fallbackPage.items, {
+                language: normalizedLang,
+                topic: normalizedTopic,
+                filterLanguages: fallbackPlan.omitLanguagesOnFallback,
+                filterTopic: fallbackPlan.omitTopicOnFallback,
+              });
+              if (matched.length > 0) {
+                collectedFallbackItems = [
+                  ...collectedFallbackItems,
+                  ...matched,
+                ];
+              }
+              cursorFallbackPage = fallbackPage.nextPage;
+
+              if (
+                matched.length > 0 ||
+                cursorFallbackPage === null ||
+                emptySkips >= PAGINATION_CONFIG.MAX_EMPTY_DEDUPE_PAGES
+              ) {
+                break;
+              }
+              emptySkips += 1;
+            }
+
+            toast.warning(STRINGS.toast.messages.localFilterFallback, {
+              id: 'local-filter-fallback',
+              title: STRINGS.toast.titles.warning,
+            });
+
+            const finalItems = isLocalSortFallbackRef.current
+              ? sortBooksById(collectedFallbackItems, activeSort)
+              : collectedFallbackItems;
+
+            page = {
+              items: finalItems,
+              nextPage: cursorFallbackPage,
+              totalCount:
+                cursorFallbackPage === null
+                  ? finalItems.length
+                  : (lastFallbackPage?.totalCount ?? finalItems.length),
+            };
+          } else {
+            const fallbackPage = await fetchBooks({
+              search,
+              ids,
+              page: SEARCH_CONFIG.INITIAL_PAGE,
+              languages: normalizedLang,
+              topic: normalizedTopic || undefined,
+              sort: API_SORT_VALUES.POPULAR,
+              signal: controller.signal,
+            });
+
+            if (
+              currentSeq !== requestSeqRef.current ||
+              controller.signal.aborted
+            ) {
+              return;
+            }
+
+            isLocalSortFallbackRef.current = true;
+            toast.warning(STRINGS.toast.messages.localSortFallback, {
+              id: 'local-sort-fallback',
+              title: STRINGS.toast.titles.warning,
+            });
+
+            page = {
+              ...fallbackPage,
+              items: sortBooksById(fallbackPage.items, activeSort),
+            };
           }
-
-          isLocalSortFallbackRef.current = true;
-          toast.warning(STRINGS.toast.messages.localSortFallback, {
-            id: 'local-sort-fallback',
-            title: STRINGS.toast.titles.warning,
-          });
-
-          page = {
-            ...fallbackPage,
-            items: sortBooksById(fallbackPage.items, activeSort),
-          };
         }
 
         if (currentSeq !== requestSeqRef.current || controller.signal.aborted) {
@@ -264,27 +401,47 @@ export function useBookSearch(): UseBookSearchResult {
         }
 
         const nextSeenIds = new Set<number>();
-        const uniqueItems = dedupeBooks(page.items, nextSeenIds);
-        const initialLoadedPages = [SEARCH_CONFIG.INITIAL_PAGE];
+        const nextSeenWorkKeys = ids ? undefined : new Set<string>();
+        const uniqueItems = dedupeBooks(
+          page.items,
+          nextSeenIds,
+          nextSeenWorkKeys,
+        );
+        const initialDuplicatesRemoved = page.items.length - uniqueItems.length;
 
         seenIdsRef.current = nextSeenIds;
+        seenWorkKeysRef.current = nextSeenWorkKeys ?? new Set<string>();
+        duplicatesRemovedRef.current = initialDuplicatesRemoved;
         loadedPagesRef.current = new Set(initialLoadedPages);
         completedSignatureRef.current = signature;
 
-        // Avoid caching degraded fallback sorts so retries can attempt true server ID sort.
-        if (!isLocalSortFallbackRef.current) {
+        const hasLocalFilterFallback =
+          isLocalLanguageFallbackRef.current || isLocalTopicFallbackRef.current;
+
+        // Avoid caching degraded fallback results so retries can attempt canonical server queries.
+        if (!isLocalSortFallbackRef.current && !hasLocalFilterFallback) {
           cacheRef.current?.set(signature, {
             items: uniqueItems,
             totalCount: page.totalCount,
             nextPage: page.nextPage,
             loadedPages: initialLoadedPages,
             seenIds: Array.from(nextSeenIds),
+            seenWorkKeys: nextSeenWorkKeys
+              ? Array.from(nextSeenWorkKeys)
+              : undefined,
+            duplicatesRemoved: initialDuplicatesRemoved,
             cachedAt: Date.now(),
           });
         }
 
+        const resolvedTotalCount =
+          hasLocalFilterFallback && page.nextPage === null
+            ? uniqueItems.length
+            : page.totalCount;
+
         setBooks(uniqueItems);
-        setTotalCount(page.totalCount);
+        setTotalCount(resolvedTotalCount);
+        setDuplicatesRemoved(initialDuplicatesRemoved);
         setNextPage(page.nextPage);
         setIsOffline(false);
         wasOfflineRef.current = false;
@@ -340,6 +497,7 @@ export function useBookSearch(): UseBookSearchResult {
       trimmedQuery,
       sort,
       language,
+      topic,
     );
     if (
       activeSignatureRef.current !== null &&
@@ -351,22 +509,26 @@ export function useBookSearch(): UseBookSearchResult {
       requestSeqRef.current += 1;
       isFetchingMoreRef.current = false;
       isLocalSortFallbackRef.current = false;
+      isLocalLanguageFallbackRef.current = false;
+      isLocalTopicFallbackRef.current = false;
       setIsLoadingMore(false);
       setRefreshError(null);
       setError(null);
       toast.hide('local-sort-fallback');
+      toast.hide('local-filter-fallback');
       activeSignatureRef.current = null;
       if (activeWasIncomplete) {
         abortedBeforeCompletionRef.current = true;
       }
     }
-  }, [trimmedQuery, sort, language, cancelInFlight]);
+  }, [trimmedQuery, sort, language, topic, cancelInFlight]);
 
   useEffect(() => {
     const debouncedSignature = buildBookSearchSignature(
       debouncedQuery,
       sort,
       language,
+      topic,
     );
     if (
       trimmedQuery === debouncedQuery &&
@@ -377,7 +539,7 @@ export function useBookSearch(): UseBookSearchResult {
         abortedBeforeCompletionRef.current
       ) {
         abortedBeforeCompletionRef.current = false;
-        runInitialFetch(debouncedQuery, sort, language, 'initial');
+        runInitialFetch(debouncedQuery, sort, language, topic, 'initial');
       } else {
         // Restore signature if user reverted input before debounce fired and cached results remain valid.
         activeSignatureRef.current = debouncedSignature;
@@ -385,7 +547,7 @@ export function useBookSearch(): UseBookSearchResult {
     }
     // Trigger automatic initial fetch only when debounced query or filters settle.
     // eslint-disable-next-line react-hooks/exhaustive-deps
-  }, [debouncedQuery, trimmedQuery, sort, language]);
+  }, [debouncedQuery, trimmedQuery, sort, language, topic]);
 
   useEffect(() => {
     return subscribeToConnectivity(snapshot => {
@@ -449,8 +611,8 @@ export function useBookSearch(): UseBookSearchResult {
         return;
       }
 
-      const targetPage = nextPage;
       const currentSeq = requestSeqRef.current;
+      const targetPage = nextPage;
 
       isFetchingMoreRef.current = true;
       setIsLoadingMore(true);
@@ -460,49 +622,119 @@ export function useBookSearch(): UseBookSearchResult {
       const controller = new AbortController();
       abortControllerRef.current = controller;
 
+      let cursorPage: number | null = targetPage;
+      let lastCompletedNextPage: number | null = targetPage;
+      let accumulatedNewItems: Book[] = [];
+      let pageDuplicatesRemoved = 0;
+      let latestTotalCount = totalCountRef.current;
+
       try {
         const { search, ids } = parseBookSearchQuery(debouncedQuery);
-        const page = await fetchBooks({
-          search,
-          ids,
-          page: targetPage,
-          languages: language,
-          sort: isLocalSortFallbackRef.current
-            ? API_SORT_VALUES.POPULAR
-            : sort,
-          signal: controller.signal,
-        });
+        let emptySkips = 0;
 
-        if (currentSeq !== requestSeqRef.current || controller.signal.aborted) {
-          return;
+        while (cursorPage !== null) {
+          if (loadedPagesRef.current.has(cursorPage)) {
+            cursorPage = null;
+            break;
+          }
+
+          const page = await fetchBooks({
+            search,
+            ids,
+            page: cursorPage,
+            languages: isLocalLanguageFallbackRef.current
+              ? LANGUAGE_ALL_VALUE
+              : language,
+            topic: isLocalTopicFallbackRef.current
+              ? undefined
+              : topic || undefined,
+            sort: isLocalSortFallbackRef.current
+              ? API_SORT_VALUES.POPULAR
+              : sort,
+            signal: controller.signal,
+          });
+
+          if (
+            currentSeq !== requestSeqRef.current ||
+            controller.signal.aborted
+          ) {
+            return;
+          }
+
+          loadedPagesRef.current.add(cursorPage);
+          latestTotalCount = page.totalCount;
+          lastCompletedNextPage = page.nextPage;
+
+          const locallyFilteredItems = applyLocalFallbackFilters(page.items, {
+            language,
+            topic,
+            filterLanguages: isLocalLanguageFallbackRef.current,
+            filterTopic: isLocalTopicFallbackRef.current,
+          });
+          const pageWorkKeys = ids ? undefined : seenWorkKeysRef.current;
+          const uniqueFromPage = dedupeBooks(
+            locallyFilteredItems,
+            seenIdsRef.current,
+            pageWorkKeys,
+          );
+          pageDuplicatesRemoved +=
+            locallyFilteredItems.length - uniqueFromPage.length;
+          if (uniqueFromPage.length > 0) {
+            accumulatedNewItems = [...accumulatedNewItems, ...uniqueFromPage];
+          }
+          cursorPage = page.nextPage;
+
+          if (
+            uniqueFromPage.length > 0 ||
+            cursorPage === null ||
+            emptySkips >= PAGINATION_CONFIG.MAX_EMPTY_DEDUPE_PAGES
+          ) {
+            break;
+          }
+          emptySkips += 1;
         }
 
-        loadedPagesRef.current.add(targetPage);
-        const newUniqueItems = dedupeBooks(page.items, seenIdsRef.current);
-
         let nextBooks = booksRef.current;
-        if (newUniqueItems.length > 0) {
-          const combined = [...booksRef.current, ...newUniqueItems];
+        if (accumulatedNewItems.length > 0) {
+          const combined = [...booksRef.current, ...accumulatedNewItems];
           nextBooks = isLocalSortFallbackRef.current
             ? sortBooksById(combined, sort)
             : combined;
           setBooks(nextBooks);
         }
 
-        setTotalCount(page.totalCount);
-        setNextPage(page.nextPage);
+        const nextDuplicatesRemoved =
+          duplicatesRemovedRef.current + pageDuplicatesRemoved;
+        duplicatesRemovedRef.current = nextDuplicatesRemoved;
+        if (pageDuplicatesRemoved > 0) {
+          setDuplicatesRemoved(nextDuplicatesRemoved);
+        }
+
+        const hasLocalFilterFallback =
+          isLocalLanguageFallbackRef.current || isLocalTopicFallbackRef.current;
+        const resolvedTotalCount =
+          hasLocalFilterFallback && cursorPage === null
+            ? nextBooks.length
+            : latestTotalCount;
+
+        setTotalCount(resolvedTotalCount);
+        setNextPage(cursorPage);
         setIsOffline(false);
         wasOfflineRef.current = false;
 
-        if (!isLocalSortFallbackRef.current) {
+        if (!isLocalSortFallbackRef.current && !hasLocalFilterFallback) {
           cacheRef.current?.set(
-            buildBookSearchSignature(debouncedQuery, sort, language),
+            buildBookSearchSignature(debouncedQuery, sort, language, topic),
             {
               items: nextBooks,
-              totalCount: page.totalCount,
-              nextPage: page.nextPage,
+              totalCount: resolvedTotalCount,
+              nextPage: cursorPage,
               loadedPages: Array.from(loadedPagesRef.current),
               seenIds: Array.from(seenIdsRef.current),
+              seenWorkKeys: ids
+                ? undefined
+                : Array.from(seenWorkKeysRef.current),
+              duplicatesRemoved: nextDuplicatesRemoved,
               cachedAt: Date.now(),
             },
           );
@@ -514,6 +746,17 @@ export function useBookSearch(): UseBookSearchResult {
           controller.signal.aborted
         ) {
           return;
+        }
+        // Preserve progress if an earlier skipped page succeeded before a later page failed.
+        if (lastCompletedNextPage !== targetPage) {
+          const partialDuplicatesRemoved =
+            duplicatesRemovedRef.current + pageDuplicatesRemoved;
+          duplicatesRemovedRef.current = partialDuplicatesRemoved;
+          if (pageDuplicatesRemoved > 0) {
+            setDuplicatesRemoved(partialDuplicatesRemoved);
+          }
+          setTotalCount(latestTotalCount);
+          setNextPage(lastCompletedNextPage);
         }
         const uiError = toUiErrorState(err, STRINGS.states.loadMoreError);
         if (uiError.code === 'OFFLINE') {
@@ -544,6 +787,7 @@ export function useBookSearch(): UseBookSearchResult {
       loadMoreError,
       nextPage,
       sort,
+      topic,
     ],
   );
 
@@ -556,12 +800,12 @@ export function useBookSearch(): UseBookSearchResult {
   }, [fetchNextPage]);
 
   const retryInitial = useCallback(() => {
-    runInitialFetch(debouncedQuery, sort, language, 'retry');
-  }, [debouncedQuery, language, runInitialFetch, sort]);
+    runInitialFetch(debouncedQuery, sort, language, topic, 'retry');
+  }, [debouncedQuery, language, runInitialFetch, sort, topic]);
 
   const refresh = useCallback(() => {
-    runInitialFetch(debouncedQuery, sort, language, 'refresh');
-  }, [debouncedQuery, language, runInitialFetch, sort]);
+    runInitialFetch(debouncedQuery, sort, language, topic, 'refresh');
+  }, [debouncedQuery, language, runInitialFetch, sort, topic]);
 
   const dismissRefreshError = useCallback(() => {
     setRefreshError(null);
@@ -576,12 +820,22 @@ export function useBookSearch(): UseBookSearchResult {
     }
     setSearchQuery('');
     setSort(API_SORT_VALUES.POPULAR);
-    setLanguage(LANGUAGE_ALL_VALUE);
+    setRawLanguage(LANGUAGE_ALL_VALUE);
+    setRawTopic(TOPIC_ALL_VALUE);
   }, []);
 
   const applyFilters = useCallback((nextFilters: BookSearchFilters) => {
     setSort(nextFilters.sort);
-    setLanguage(nextFilters.language);
+    setRawLanguage(normalizeLanguageFilter(nextFilters.language));
+    if (nextFilters.topic !== undefined) {
+      setRawTopic(normalizeTopicFilter(nextFilters.topic));
+    }
+  }, []);
+
+  const clearToolbarFilters = useCallback(() => {
+    setSort(API_SORT_VALUES.POPULAR);
+    setRawLanguage(LANGUAGE_ALL_VALUE);
+    setRawTopic(TOPIC_ALL_VALUE);
   }, []);
 
   refreshRef.current = refresh;
@@ -595,9 +849,13 @@ export function useBookSearch(): UseBookSearchResult {
     setSort,
     language,
     setLanguage,
+    topic,
+    setTopic,
     applyFilters,
+    clearToolbarFilters,
     books,
     totalCount,
+    duplicatesRemoved,
     hasNextPage: nextPage !== null,
     isInitialLoading,
     isRefreshing,

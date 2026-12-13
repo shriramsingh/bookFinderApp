@@ -7,6 +7,8 @@ export interface CachedBookQueryEntry {
   nextPage: number | null;
   loadedPages: number[];
   seenIds: number[];
+  seenWorkKeys?: string[];
+  duplicatesRemoved?: number;
   cachedAt: number;
 }
 

@@ -48,6 +48,8 @@ export interface Book {
   coverUrl: string | null;
   htmlReaderUrl: string | null;
   epubUrl: string | null;
+  subjects?: readonly string[];
+  topicTerms?: readonly string[];
 }
 
 export interface BookPage {

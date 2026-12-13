@@ -18,10 +18,14 @@ export const STRINGS = {
     clearButtonLabel: 'Reset',
     clearSortAccessibilityLabel: 'Clear sort order',
     clearLanguageAccessibilityLabel: 'Clear language filter',
+    clearTopicAccessibilityLabel: 'Clear topic filter',
     modalTitle: 'Filter & Sort Catalog',
     closeAccessibilityLabel: 'Close filter and sort options',
     sortSectionTitle: 'Sort By',
-    languageSectionTitle: 'Language',
+    languageSectionTitle: 'Languages (Multi-select)',
+    topicSectionTitle: 'Topic',
+    topicChipPrefix: 'Topic:',
+    languagesCountSummary: (count: number) => `${count} Languages`,
     resetSheetCta: 'Reset All',
     applySheetCta: 'Apply Filters',
     sort: {
@@ -69,6 +73,27 @@ export const STRINGS = {
       JA: 'Japanese',
       RU: 'Russian',
     } as Record<string, string>,
+    topics: {
+      all: 'All Topics',
+      children: 'Children',
+      fiction: 'Fiction',
+      mystery: 'Mystery',
+      adventure: 'Adventure',
+      history: 'History',
+      science: 'Science',
+      poetry: 'Poetry',
+      philosophy: 'Philosophy',
+    },
+    topicLabels: {
+      children: 'Children',
+      fiction: 'Fiction',
+      mystery: 'Mystery',
+      adventure: 'Adventure',
+      history: 'History',
+      science: 'Science',
+      poetry: 'Poetry',
+      philosophy: 'Philosophy',
+    } as Record<string, string>,
   },
   book: {
     unknownAuthor: 'Unknown Author',
@@ -80,10 +105,22 @@ export const STRINGS = {
     cardAccessibilityHint: 'Opens book details',
   },
   results: {
-    summary: (shown: number, total: number, query: string) =>
-      query.trim()
+    summary: (
+      shown: number,
+      total: number,
+      query: string,
+      duplicatesHidden = 0,
+    ) => {
+      const base = query.trim()
         ? `Showing ${shown} of ${total.toLocaleString()} results for "${query.trim()}"`
-        : `Showing ${shown} of ${total.toLocaleString()} books`,
+        : `Showing ${shown} of ${total.toLocaleString()} books`;
+      if (duplicatesHidden > 0) {
+        const label =
+          duplicatesHidden === 1 ? 'duplicate entry' : 'duplicate entries';
+        return `${base} (${duplicatesHidden} ${label} hidden)`;
+      }
+      return base;
+    },
   },
   detailModal: {
     closeLabel: 'Close',
@@ -91,6 +128,7 @@ export const STRINGS = {
     authorsTitle: 'Authors',
     languagesTitle: 'Languages',
     downloadsTitle: 'Downloads',
+    subjectsTitle: 'Subjects',
     gutenbergIdTitle: 'Gutenberg ID',
     readOnlineCta: 'Read Online on Gutenberg',
     downloadEpubCta: 'Download EPUB',
@@ -111,6 +149,7 @@ export const STRINGS = {
       `No Gutenberg book matched ID "${ids}". Check the book number and try again.`,
     emptyDefaultSubtitle:
       'No books matched your selected filters. Try resetting your filters.',
+    clearFiltersOnlyCta: 'Clear Filters (Keep Search)',
     resetFiltersCta: 'Reset Search & Filters',
     errorTitle: 'Could not load books',
     errorHeadings: {
@@ -170,6 +209,8 @@ export const STRINGS = {
       serverRetryWarning: 'Gutendex server is busy—retrying automatically…',
       localSortFallback:
         'Gutendex timed out on server ID sort—showing loaded results sorted by ID.',
+      localFilterFallback:
+        'Gutendex timed out on combined filters—filtering loaded results locally.',
     },
   },
 } as const;

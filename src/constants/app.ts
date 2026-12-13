@@ -14,9 +14,19 @@ export const CACHE_CONFIG = {
   MAX_ITEMS_PER_ENTRY: 64,
 } as const;
 
+export const PAGINATION_CONFIG = {
+  // Cap automatic skips when consecutive paginated pages contain only duplicate editions.
+  MAX_EMPTY_DEDUPE_PAGES: 2,
+} as const;
+
+export const BOOK_DETAIL_CONFIG = {
+  MAX_SUBJECTS_SHOWN: 6,
+} as const;
+
 export const RESPONSIVE_LAYOUT = {
   CONTENT_MAX_WIDTH: 760,
   MODAL_MAX_WIDTH: 600,
+  FILTER_MODAL_MAX_HEIGHT: 680,
   TOAST_MAX_WIDTH: 560,
   COMPACT_SCREEN_WIDTH: 360,
   TABLET_MIN_WIDTH: 680,
@@ -49,7 +59,7 @@ export const BOOK_CARD_LAYOUT = {
   COVER_HEIGHT: 102,
   MODAL_COVER_WIDTH: 112,
   MODAL_COVER_HEIGHT: 168,
-  TITLE_MAX_LINES: 2,
+  TITLE_MAX_LINES: 3,
   AUTHOR_MAX_LINES: 1,
   MAX_LANGUAGE_BADGES: 3,
   MAX_FONT_SCALE: 1.25,
@@ -90,10 +100,14 @@ export const SORT_OPTIONS: readonly SortChipOption[] = [
   },
 ];
 
-export interface LanguageChipOption {
+export interface FilterChipOption {
   value: string;
   label: string;
 }
+
+export type LanguageChipOption = FilterChipOption;
+
+export type TopicChipOption = FilterChipOption;
 
 export const LANGUAGE_ALL_VALUE = 'all';
 
@@ -107,4 +121,18 @@ export const LANGUAGE_OPTIONS: readonly LanguageChipOption[] = [
   { value: 'pt', label: STRINGS.filters.languages.pt },
   { value: 'nl', label: STRINGS.filters.languages.nl },
   { value: 'fi', label: STRINGS.filters.languages.fi },
+];
+
+export const TOPIC_ALL_VALUE = '';
+
+export const TOPIC_OPTIONS: readonly TopicChipOption[] = [
+  { value: TOPIC_ALL_VALUE, label: STRINGS.filters.topics.all },
+  { value: 'children', label: STRINGS.filters.topics.children },
+  { value: 'fiction', label: STRINGS.filters.topics.fiction },
+  { value: 'mystery', label: STRINGS.filters.topics.mystery },
+  { value: 'adventure', label: STRINGS.filters.topics.adventure },
+  { value: 'history', label: STRINGS.filters.topics.history },
+  { value: 'science', label: STRINGS.filters.topics.science },
+  { value: 'poetry', label: STRINGS.filters.topics.poetry },
+  { value: 'philosophy', label: STRINGS.filters.topics.philosophy },
 ];

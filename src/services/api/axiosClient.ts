@@ -39,9 +39,13 @@ export function serializeQueryParams(params: Record<string, unknown>): string {
   const parts: string[] = [];
   for (const [key, value] of Object.entries(params)) {
     if (value !== undefined && value !== null && value !== '') {
-      parts.push(
-        `${encodeURIComponent(key)}=${encodeURIComponent(String(value))}`,
+      // Preserve literal commas for Gutendex list params (e.g. languages=en,fr, ids=1342,11,84)
+      // because %2C misses Gutendex CDN cache keys and stalls origin lookups.
+      const encodedValue = encodeURIComponent(String(value)).replace(
+        /%2C/gi,
+        ',',
       );
+      parts.push(`${encodeURIComponent(key)}=${encodedValue}`);
     }
   }
   return parts.join('&');

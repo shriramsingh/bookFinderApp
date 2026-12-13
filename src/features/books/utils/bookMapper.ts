@@ -1,4 +1,4 @@
-import { BOOK_FORMAT_MIME_TYPES } from '../../../constants';
+import { BOOK_DETAIL_CONFIG, BOOK_FORMAT_MIME_TYPES } from '../../../constants';
 import {
   formatAuthors,
   formatAuthorsDetailed,
@@ -52,6 +52,69 @@ export function parseNextPageFromUrl(nextUrl: string | null): number | null {
   return Number.isInteger(parsed) && parsed > 0 ? parsed : null;
 }
 
+export function cleanBookTitle(rawTitle?: string): string {
+  if (!rawTitle) {
+    return '';
+  }
+
+  return rawTitle
+    .replace(/\s*:\s*\$b\s*/gi, ': ')
+    .replace(/\s*\$b\s*/gi, ' ')
+    .replace(/[\r\n]+/g, ' ')
+    .replace(/\s{2,}/g, ' ')
+    .trim();
+}
+
+function appendUniqueTerms(
+  target: string[],
+  seen: Set<string>,
+  entries: readonly string[] | undefined,
+  stripCategoryPrefix: boolean,
+  maxItems?: number,
+): void {
+  if (!Array.isArray(entries)) {
+    return;
+  }
+
+  for (const entry of entries) {
+    if (maxItems !== undefined && target.length >= maxItems) {
+      break;
+    }
+    if (typeof entry !== 'string') {
+      continue;
+    }
+
+    const cleaned = (
+      stripCategoryPrefix ? entry.replace(/^Category:\s*/i, '') : entry
+    ).trim();
+    if (!cleaned) {
+      continue;
+    }
+
+    const key = cleaned.toLowerCase();
+    if (seen.has(key)) {
+      continue;
+    }
+
+    seen.add(key);
+    target.push(cleaned);
+  }
+}
+
+function collectMetadataTerms(
+  subjects?: readonly string[],
+  bookshelves?: readonly string[],
+  maxItems?: number,
+): string[] {
+  const seen = new Set<string>();
+  const collected: string[] = [];
+
+  appendUniqueTerms(collected, seen, subjects, false, maxItems);
+  appendUniqueTerms(collected, seen, bookshelves, true, maxItems);
+
+  return collected;
+}
+
 export function mapBookDtoToBook(dto: GutendexBookDto): Book {
   const safeAuthors = Array.isArray(dto.authors) ? dto.authors : [];
   const safeLanguages = Array.isArray(dto.languages) ? dto.languages : [];
@@ -60,7 +123,7 @@ export function mapBookDtoToBook(dto: GutendexBookDto): Book {
 
   return {
     id: dto.id,
-    title: dto.title?.trim() || '',
+    title: cleanBookTitle(dto.title),
     authorDisplay: formatAuthors(safeAuthors),
     authorDetails: formatAuthorsDetailed(safeAuthors),
     languages: formatLanguageCodes(safeLanguages),
@@ -74,6 +137,12 @@ export function mapBookDtoToBook(dto: GutendexBookDto): Book {
       BOOK_FORMAT_MIME_TYPES.HTML_READER,
     ),
     epubUrl: pickFormatUrl(dto.formats, BOOK_FORMAT_MIME_TYPES.EPUB),
+    subjects: collectMetadataTerms(
+      dto.subjects,
+      dto.bookshelves,
+      BOOK_DETAIL_CONFIG.MAX_SUBJECTS_SHOWN,
+    ),
+    topicTerms: collectMetadataTerms(dto.subjects, dto.bookshelves),
   };
 }
 
