@@ -23,21 +23,28 @@ describe('BookDetailModal', () => {
     expect(queryByTestId('book-detail-modal')).toBeNull();
   });
 
-  it('renders book metadata and opens reader/EPUB URLs via Linking', async () => {
+  it('renders book metadata, subjects, and opens reader/EPUB URLs via Linking', async () => {
     const canOpenSpy = jest
       .spyOn(Linking, 'canOpenURL')
       .mockResolvedValue(true);
     const openSpy = jest.spyOn(Linking, 'openURL').mockResolvedValue(undefined);
     const onClose = jest.fn();
 
+    const bookWithSubjects = {
+      ...sampleBook,
+      subjects: ['Detective fiction', 'London -- Fiction'],
+    };
+
     const { getByTestId, getByText } = render(
-      <BookDetailModal book={sampleBook} onClose={onClose} />,
+      <BookDetailModal book={bookWithSubjects} onClose={onClose} />,
     );
 
     expect(getByTestId('book-detail-modal')).toBeTruthy();
     expect(getByText('Arthur Conan Doyle (1859–1930)')).toBeTruthy();
     expect(getByText('English (EN)')).toBeTruthy();
     expect(getByText('96,353')).toBeTruthy();
+    expect(getByTestId('book-detail-subjects')).toBeTruthy();
+    expect(getByText('Detective fiction')).toBeTruthy();
 
     fireEvent.press(getByTestId('read-online-button'));
     await waitFor(() => {

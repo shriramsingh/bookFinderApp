@@ -328,6 +328,138 @@ describe('BookSearchScreen', () => {
     });
   });
 
+  it('applies multi-select languages and topic filters and renders deduped results summary', async () => {
+    const alternatePride = { ...pride, id: 42671 };
+    fetchBooksSpy
+      .mockResolvedValueOnce({
+        items: [pride, alternatePride],
+        nextPage: null,
+        totalCount: 2,
+      })
+      .mockResolvedValue({
+        items: [sherlock],
+        nextPage: null,
+        totalCount: 1,
+      });
+
+    const { getByTestId, getByText, queryByTestId } = render(
+      <BookSearchScreen />,
+    );
+
+    await waitFor(() => {
+      expect(getByText('Pride and Prejudice')).toBeTruthy();
+      expect(
+        getByText('Showing 1 of 2 books (1 duplicate entry hidden)'),
+      ).toBeTruthy();
+    });
+
+    fireEvent.press(getByTestId('open-filters-button'));
+    fireEvent.press(getByTestId('language-chip-en'));
+    fireEvent.press(getByTestId('language-chip-fr'));
+    fireEvent.press(getByTestId('topic-chip-children'));
+
+    await act(async () => {
+      fireEvent.press(getByTestId('filter-apply-button'));
+    });
+
+    await waitFor(() => {
+      expect(fetchBooksSpy).toHaveBeenLastCalledWith(
+        expect.objectContaining({
+          languages: 'en,fr',
+          topic: 'children',
+        }),
+      );
+      expect(getByText('English, French ×')).toBeTruthy();
+      expect(getByText('Topic: Children ×')).toBeTruthy();
+    });
+
+    await act(async () => {
+      fireEvent.press(getByTestId('active-topic-pill'));
+    });
+
+    await waitFor(() => {
+      expect(queryByTestId('active-topic-pill')).toBeNull();
+      expect(fetchBooksSpy).toHaveBeenLastCalledWith(
+        expect.objectContaining({
+          languages: 'en,fr',
+          topic: undefined,
+        }),
+      );
+    });
+  });
+
+  it('clears slow toolbar filters while keeping active search query from error state', async () => {
+    fetchBooksSpy
+      .mockResolvedValueOnce({
+        items: [pride],
+        nextPage: null,
+        totalCount: 1,
+      })
+      .mockResolvedValueOnce({
+        items: [pride],
+        nextPage: null,
+        totalCount: 1,
+      })
+      .mockRejectedValueOnce(
+        new AppApiError({
+          code: 'SERVER',
+          status: 503,
+          message: STRINGS.errors.server(503),
+          isRetryable: true,
+        }),
+      )
+      .mockRejectedValueOnce(
+        new AppApiError({
+          code: 'SERVER',
+          status: 503,
+          message: STRINGS.errors.server(503),
+          isRetryable: true,
+        }),
+      )
+      .mockResolvedValueOnce({
+        items: [sherlock],
+        nextPage: null,
+        totalCount: 1,
+      });
+
+    const { getByTestId, getByText } = render(<BookSearchScreen />);
+
+    await waitFor(() => {
+      expect(getByText('Pride and Prejudice')).toBeTruthy();
+    });
+
+    fireEvent.press(getByTestId('open-filters-button'));
+    fireEvent.press(getByTestId('topic-chip-children'));
+    await act(async () => {
+      fireEvent.press(getByTestId('filter-apply-button'));
+    });
+
+    act(() => {
+      fireEvent.changeText(getByTestId('book-search-input'), 'sherlock');
+    });
+    await act(async () => {
+      jest.advanceTimersByTime(SEARCH_CONFIG.DEBOUNCE_MS);
+    });
+
+    await waitFor(() => {
+      expect(getByTestId('clear-filters-only-button')).toBeTruthy();
+    });
+
+    await act(async () => {
+      fireEvent.press(getByTestId('clear-filters-only-button'));
+    });
+
+    await waitFor(() => {
+      expect(fetchBooksSpy).toHaveBeenLastCalledWith(
+        expect.objectContaining({
+          search: 'sherlock',
+          topic: undefined,
+        }),
+      );
+      expect(getByText('The Adventures of Sherlock Holmes')).toBeTruthy();
+    });
+  });
+
   it('switches FlatList to 2-column grid on tablet/landscape viewports', async () => {
     const originalWindow = Dimensions.get('window');
     Dimensions.set({

@@ -706,4 +706,486 @@ describe('useBookSearch', () => {
     expect(result.current.isOffline).toBe(false);
     expect(result.current.error).toBeNull();
   });
+
+  it('deduplicates same-work editions across pages and preserves duplicatesRemoved across cache hits', async () => {
+    const prideAlternateEdition = {
+      ...prideBook,
+      id: 42671,
+      downloadCount: 13643,
+      downloadCountFormatted: '13,643',
+    };
+    const prideAudioEdition = {
+      ...prideBook,
+      id: 26301,
+      downloadCount: 9838,
+      downloadCountFormatted: '9,838',
+    };
+
+    fetchBooksSpy
+      .mockResolvedValueOnce({
+        items: [prideBook, prideAlternateEdition],
+        nextPage: 2,
+        totalCount: 4,
+      })
+      .mockResolvedValueOnce({
+        items: [prideAudioEdition, sherlockBook],
+        nextPage: null,
+        totalCount: 4,
+      })
+      .mockResolvedValueOnce({
+        items: [sherlockBook],
+        nextPage: null,
+        totalCount: 1,
+      });
+
+    const { result } = renderHook(() => useBookSearch());
+
+    await waitFor(() => {
+      expect(result.current.books).toEqual([prideBook]);
+      expect(result.current.duplicatesRemoved).toBe(1);
+    });
+
+    await act(async () => {
+      result.current.loadMore();
+    });
+
+    await waitFor(() => {
+      expect(result.current.books).toEqual([prideBook, sherlockBook]);
+      expect(result.current.duplicatesRemoved).toBe(2);
+    });
+
+    // Switch query and switch back within cache TTL.
+    act(() => {
+      result.current.setSearchQuery('holmes');
+    });
+    act(() => {
+      jest.advanceTimersByTime(SEARCH_CONFIG.DEBOUNCE_MS);
+    });
+
+    await waitFor(() => {
+      expect(result.current.books).toEqual([sherlockBook]);
+      expect(result.current.duplicatesRemoved).toBe(0);
+    });
+
+    act(() => {
+      result.current.setSearchQuery('');
+    });
+
+    await waitFor(() => {
+      expect(result.current.books).toEqual([prideBook, sherlockBook]);
+      expect(result.current.duplicatesRemoved).toBe(2);
+    });
+  });
+
+  it('keeps distinct Gutenberg IDs when querying explicit numeric ids', async () => {
+    const prideAlternateEdition = { ...prideBook, id: 42671 };
+    fetchBooksSpy
+      .mockResolvedValueOnce({
+        items: [prideBook],
+        nextPage: null,
+        totalCount: 1,
+      })
+      .mockResolvedValueOnce({
+        items: [prideBook, prideAlternateEdition],
+        nextPage: null,
+        totalCount: 2,
+      });
+
+    const { result } = renderHook(() => useBookSearch());
+
+    await waitFor(() => {
+      expect(result.current.books).toEqual([prideBook]);
+    });
+
+    act(() => {
+      result.current.setSearchQuery('1342,42671');
+    });
+    act(() => {
+      jest.advanceTimersByTime(SEARCH_CONFIG.DEBOUNCE_MS);
+    });
+
+    await waitFor(() => {
+      expect(result.current.books.map(b => b.id)).toEqual([1342, 42671]);
+      expect(result.current.duplicatesRemoved).toBe(0);
+    });
+  });
+
+  it('auto-advances past all-duplicate pagination pages and resumes cleanly after partial skip errors', async () => {
+    const prideAlternateEdition = { ...prideBook, id: 42671 };
+    const dickensBook = { ...prideBook, id: 98, title: 'A Tale of Two Cities' };
+
+    fetchBooksSpy
+      .mockResolvedValueOnce({
+        items: [prideBook],
+        nextPage: 2,
+        totalCount: 3,
+      })
+      // Page 2 has only duplicate edition -> auto-advances to Page 3
+      .mockResolvedValueOnce({
+        items: [prideAlternateEdition],
+        nextPage: 3,
+        totalCount: 3,
+      })
+      // Page 3 transiently fails -> Retry should retry Page 3, not get stuck on Page 2
+      .mockRejectedValueOnce(
+        new AppApiError({
+          code: 'SERVER_UNREACHABLE',
+          message: 'Page 3 failed',
+          isRetryable: true,
+        }),
+      )
+      .mockResolvedValueOnce({
+        items: [dickensBook],
+        nextPage: null,
+        totalCount: 3,
+      });
+
+    const { result } = renderHook(() => useBookSearch());
+
+    await waitFor(() => {
+      expect(result.current.books).toEqual([prideBook]);
+    });
+
+    await act(async () => {
+      result.current.loadMore();
+    });
+
+    await waitFor(() => {
+      expect(result.current.loadMoreError?.message).toBe('Page 3 failed');
+      expect(result.current.duplicatesRemoved).toBe(1);
+    });
+
+    await act(async () => {
+      result.current.retryLoadMore();
+    });
+
+    await waitFor(() => {
+      expect(result.current.books).toEqual([prideBook, dickensBook]);
+      expect(result.current.hasNextPage).toBe(false);
+    });
+    expect(fetchBooksSpy).toHaveBeenLastCalledWith(
+      expect.objectContaining({ page: 3 }),
+    );
+  });
+
+  it('supports multi-language (en,fr) and topic filters with atomic reset', async () => {
+    fetchBooksSpy
+      .mockResolvedValueOnce({
+        items: [prideBook],
+        nextPage: null,
+        totalCount: 1,
+      })
+      .mockResolvedValueOnce({
+        items: [sherlockBook],
+        nextPage: null,
+        totalCount: 1,
+      });
+
+    const { result } = renderHook(() => useBookSearch());
+
+    await waitFor(() => {
+      expect(result.current.books).toEqual([prideBook]);
+    });
+
+    act(() => {
+      result.current.applyFilters({
+        sort: 'popular',
+        language: 'fr,en',
+        topic: 'children',
+      });
+    });
+
+    await waitFor(() => {
+      expect(fetchBooksSpy).toHaveBeenLastCalledWith(
+        expect.objectContaining({
+          languages: 'en,fr',
+          topic: 'children',
+        }),
+      );
+      expect(result.current.books).toEqual([sherlockBook]);
+    });
+
+    act(() => {
+      result.current.resetFilters();
+    });
+
+    await waitFor(() => {
+      expect(result.current.language).toBe('all');
+      expect(result.current.topic).toBe('');
+      expect(result.current.books).toEqual([prideBook]);
+    });
+    expect(fetchBooksSpy).toHaveBeenCalledTimes(2);
+  });
+
+  it('falls back to client-side language filtering across pages when combined search+languages fails transiently', async () => {
+    const frenchBook = {
+      ...prideBook,
+      id: 777,
+      title: 'Les Misérables',
+      languages: ['FR'],
+    };
+    const germanBook = {
+      ...sherlockBook,
+      id: 888,
+      title: 'Faust',
+      languages: ['DE'],
+    };
+
+    fetchBooksSpy
+      .mockResolvedValueOnce({
+        items: [prideBook],
+        nextPage: null,
+        totalCount: 1,
+      })
+      .mockRejectedValueOnce(
+        new AppApiError({
+          code: 'TIMEOUT',
+          message: 'Combined query timed out',
+          isRetryable: true,
+        }),
+      )
+      .mockResolvedValueOnce({
+        items: [germanBook, frenchBook],
+        nextPage: 2,
+        totalCount: 2,
+      })
+      .mockResolvedValueOnce({
+        items: [germanBook, sherlockBook],
+        nextPage: null,
+        totalCount: 2,
+      });
+
+    const { result } = renderHook(() => useBookSearch());
+
+    await waitFor(() => {
+      expect(result.current.books).toEqual([prideBook]);
+    });
+
+    act(() => {
+      result.current.setSearchQuery('classic');
+      result.current.applyFilters({
+        sort: 'popular',
+        language: 'en,fr',
+        topic: '',
+      });
+    });
+
+    act(() => {
+      jest.advanceTimersByTime(SEARCH_CONFIG.DEBOUNCE_MS);
+    });
+
+    await waitFor(() => {
+      expect(result.current.books.map(b => b.id)).toEqual([777]);
+    });
+    expect(getActiveToasts()[0]).toMatchObject({
+      type: 'warning',
+      message: STRINGS.toast.messages.localFilterFallback,
+    });
+
+    await act(async () => {
+      result.current.loadMore();
+    });
+
+    await waitFor(() => {
+      expect(result.current.books.map(b => b.id)).toEqual([777, 1661]);
+      expect(result.current.totalCount).toBe(2);
+      expect(result.current.hasNextPage).toBe(false);
+    });
+  });
+
+  it('clears toolbar filters via clearToolbarFilters while preserving searchQuery', async () => {
+    fetchBooksSpy.mockResolvedValue({
+      items: [sherlockBook],
+      nextPage: null,
+      totalCount: 1,
+    });
+
+    const { result } = renderHook(() => useBookSearch());
+
+    await waitFor(() => {
+      expect(result.current.isInitialLoading).toBe(false);
+    });
+
+    act(() => {
+      result.current.setSearchQuery('alice');
+      result.current.applyFilters({
+        sort: 'ascending',
+        language: 'fr',
+        topic: 'children',
+      });
+    });
+
+    act(() => {
+      jest.advanceTimersByTime(SEARCH_CONFIG.DEBOUNCE_MS);
+    });
+
+    await waitFor(() => {
+      expect(fetchBooksSpy).toHaveBeenLastCalledWith(
+        expect.objectContaining({
+          search: 'alice',
+          topic: 'children',
+        }),
+      );
+    });
+
+    act(() => {
+      result.current.clearToolbarFilters();
+    });
+
+    await waitFor(() => {
+      expect(result.current.searchQuery).toBe('alice');
+      expect(result.current.language).toBe('all');
+      expect(result.current.topic).toBe('');
+      expect(fetchBooksSpy).toHaveBeenLastCalledWith(
+        expect.objectContaining({
+          search: 'alice',
+          languages: 'all',
+          topic: undefined,
+        }),
+      );
+    });
+  });
+
+  it('falls back to topic-only query with local language filtering when topic+languages times out', async () => {
+    const frenchChildBook = {
+      ...prideBook,
+      id: 301,
+      languages: ['FR'],
+      topicTerms: ["Children's Literature"],
+    };
+    const germanChildBook = {
+      ...sherlockBook,
+      id: 302,
+      languages: ['DE'],
+      topicTerms: ["Children's Literature"],
+    };
+
+    fetchBooksSpy
+      .mockResolvedValueOnce({
+        items: [prideBook],
+        nextPage: null,
+        totalCount: 1,
+      })
+      .mockRejectedValueOnce(
+        new AppApiError({
+          code: 'TIMEOUT',
+          message: 'Combined topic+language timed out',
+          isRetryable: true,
+        }),
+      )
+      .mockResolvedValueOnce({
+        items: [germanChildBook, frenchChildBook],
+        nextPage: 2,
+        totalCount: 2,
+      })
+      .mockResolvedValueOnce({
+        items: [sherlockBook],
+        nextPage: null,
+        totalCount: 2,
+      });
+
+    const { result } = renderHook(() => useBookSearch());
+
+    await waitFor(() => {
+      expect(result.current.books).toEqual([prideBook]);
+    });
+
+    act(() => {
+      result.current.applyFilters({
+        sort: 'popular',
+        language: 'en,fr',
+        topic: 'children',
+      });
+    });
+
+    await waitFor(() => {
+      expect(result.current.books.map(b => b.id)).toEqual([301]);
+    });
+    expect(fetchBooksSpy).toHaveBeenNthCalledWith(
+      3,
+      expect.objectContaining({
+        topic: 'children',
+        languages: 'all',
+        sort: 'popular',
+      }),
+    );
+    expect(getActiveToasts()[0]).toMatchObject({
+      type: 'warning',
+      message: STRINGS.toast.messages.localFilterFallback,
+    });
+
+    await act(async () => {
+      result.current.loadMore();
+    });
+
+    await waitFor(() => {
+      expect(result.current.books.map(b => b.id)).toEqual([301, 1661]);
+      expect(result.current.hasNextPage).toBe(false);
+    });
+  });
+
+  it('falls back to search-only query with local topic filtering when search+topic times out', async () => {
+    const matchingTopicBook = {
+      ...prideBook,
+      id: 401,
+      title: 'Alice',
+      topicTerms: ['Children & Young Adult Reading'],
+    };
+    const unrelatedTopicBook = {
+      ...sherlockBook,
+      id: 402,
+      title: 'Alice History',
+      topicTerms: ['World History'],
+    };
+
+    fetchBooksSpy
+      .mockResolvedValueOnce({
+        items: [prideBook],
+        nextPage: null,
+        totalCount: 1,
+      })
+      .mockRejectedValueOnce(
+        new AppApiError({
+          code: 'TIMEOUT',
+          message: 'Combined search+topic timed out',
+          isRetryable: true,
+        }),
+      )
+      .mockResolvedValueOnce({
+        items: [unrelatedTopicBook, matchingTopicBook],
+        nextPage: null,
+        totalCount: 2,
+      });
+
+    const { result } = renderHook(() => useBookSearch());
+
+    await waitFor(() => {
+      expect(result.current.books).toEqual([prideBook]);
+    });
+
+    act(() => {
+      result.current.setSearchQuery('alice');
+      result.current.applyFilters({
+        sort: 'popular',
+        language: 'all',
+        topic: 'children',
+      });
+    });
+
+    act(() => {
+      jest.advanceTimersByTime(SEARCH_CONFIG.DEBOUNCE_MS);
+    });
+
+    await waitFor(() => {
+      expect(result.current.books.map(b => b.id)).toEqual([401]);
+    });
+    expect(fetchBooksSpy).toHaveBeenNthCalledWith(
+      3,
+      expect.objectContaining({
+        search: 'alice',
+        topic: undefined,
+        languages: 'all',
+      }),
+    );
+  });
 });

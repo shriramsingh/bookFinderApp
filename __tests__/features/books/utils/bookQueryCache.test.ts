@@ -18,20 +18,27 @@ describe('bookQueryCache', () => {
       maxItemsPerEntry: 10,
     });
 
-    cache.set('holmes::popular::all', {
+    cache.set('holmes::popular::all::', {
       items: [sherlockBook],
       totalCount: 1,
       nextPage: null,
       loadedPages: [1],
       seenIds: [sherlockBook.id],
+      seenWorkKeys: ['the adventures of sherlock holmes::arthur conan doyle::EN'],
+      duplicatesRemoved: 2,
       cachedAt: 1000,
     });
 
     nowSpy.mockReturnValue(4500);
-    expect(cache.get('holmes::popular::all')?.items).toEqual([sherlockBook]);
+    const cached = cache.get('holmes::popular::all::');
+    expect(cached?.items).toEqual([sherlockBook]);
+    expect(cached?.seenWorkKeys).toEqual([
+      'the adventures of sherlock holmes::arthur conan doyle::EN',
+    ]);
+    expect(cached?.duplicatesRemoved).toBe(2);
 
     nowSpy.mockReturnValue(6500);
-    expect(cache.get('holmes::popular::all')).toBeNull();
+    expect(cache.get('holmes::popular::all::')).toBeNull();
   });
 
   it('evicts least-recently-used keys and skips entries exceeding maxItemsPerEntry', () => {

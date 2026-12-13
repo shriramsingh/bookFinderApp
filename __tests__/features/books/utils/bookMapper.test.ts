@@ -1,5 +1,6 @@
 import { STRINGS } from '../../../../src/constants';
 import {
+  cleanBookTitle,
   mapBookDtoToBook,
   mapBooksResponseToPage,
   parseNextPageFromUrl,
@@ -23,8 +24,12 @@ describe('bookMapper', () => {
     expect(parseNextPageFromUrl('https://gutendex.com/books/')).toBeNull();
   });
 
-  it('maps book DTO with cover, HTML/EPUB links, formatted author, and downloads', () => {
-    const mapped = mapBookDtoToBook(sherlockBookDto);
+  it('maps book DTO with cover, HTML/EPUB links, formatted author, downloads, and subjects', () => {
+    const mapped = mapBookDtoToBook({
+      ...sherlockBookDto,
+      subjects: ['Detective and mystery stories', 'Holmes, Sherlock (Fictitious character)'],
+      bookshelves: ['Category: British Literature', 'Detective Fiction'],
+    });
 
     expect(mapped).toEqual({
       id: 1661,
@@ -38,7 +43,47 @@ describe('bookMapper', () => {
         'https://www.gutenberg.org/cache/epub/1661/pg1661.cover.medium.jpg',
       htmlReaderUrl: 'https://www.gutenberg.org/ebooks/1661.html.images',
       epubUrl: 'https://www.gutenberg.org/ebooks/1661.epub3.images',
+      subjects: [
+        'Detective and mystery stories',
+        'Holmes, Sherlock (Fictitious character)',
+        'British Literature',
+        'Detective Fiction',
+      ],
+      topicTerms: [
+        'Detective and mystery stories',
+        'Holmes, Sherlock (Fictitious character)',
+        'British Literature',
+        'Detective Fiction',
+      ],
     });
+  });
+
+  it('caps displayed subjects while keeping full topicTerms from subjects and bookshelves', () => {
+    const mapped = mapBookDtoToBook({
+      ...sherlockBookDto,
+      subjects: [
+        'Subject 1',
+        'Subject 2',
+        'Subject 3',
+        'Subject 4',
+        'Subject 5',
+        'Subject 6',
+        'Subject 7',
+      ],
+      bookshelves: ["Category: Children's Literature"],
+    });
+
+    expect(mapped.subjects).toHaveLength(6);
+    expect(mapped.topicTerms).toContain("Children's Literature");
+    expect(mapped.topicTerms).toContain('Subject 7');
+  });
+
+  it('cleans MARC $b subfield markers and line breaks in book titles', () => {
+    expect(
+      cleanBookTitle(
+        'His last bow : $b Some later\r\nreminiscences of Sherlock Holmes',
+      ),
+    ).toBe('His last bow: Some later reminiscences of Sherlock Holmes');
   });
 
   it('handles missing authors, languages, and cover images gracefully', () => {

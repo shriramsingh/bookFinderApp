@@ -20,6 +20,7 @@ describe('FilterBar', () => {
 
     expect(getByText('Popular ▾')).toBeTruthy();
     expect(queryByTestId('active-filter-count')).toBeNull();
+    expect(queryByTestId('active-chips-row')).toBeNull();
     expect(queryByTestId('active-language-pill')).toBeNull();
     expect(queryByTestId('active-sort-pill')).toBeNull();
     expect(queryByTestId('toolbar-reset-button')).toBeNull();
@@ -29,28 +30,33 @@ describe('FilterBar', () => {
     expect(onOpenFilters).toHaveBeenCalledTimes(2);
   });
 
-  it('shows active count badge and unified split sort pill with full language name', () => {
+  it('shows active count badge, unified split sort pill, multi-language summary, and topic pill', () => {
     const onOpenFilters = jest.fn();
     const onClearSort = jest.fn();
     const onClearLanguage = jest.fn();
+    const onClearTopic = jest.fn();
     const onResetAll = jest.fn();
 
-    const { getByTestId, getByText } = render(
+    const { getByTestId, getByText, rerender } = render(
       <FilterBar
         selectedSort={API_SORT_VALUES.DESCENDING}
-        selectedLanguage="fr"
+        selectedLanguage="fr,en"
+        selectedTopic="children"
         onOpenFilters={onOpenFilters}
         onClearSort={onClearSort}
         onClearLanguage={onClearLanguage}
+        onClearTopic={onClearTopic}
         onResetAll={onResetAll}
       />,
     );
 
     expect(getByTestId('active-filter-count')).toBeTruthy();
-    expect(getByText('2')).toBeTruthy();
+    expect(getByTestId('active-chips-row')).toBeTruthy();
+    expect(getByText('3')).toBeTruthy();
     expect(getByText('Sort:')).toBeTruthy();
     expect(getByText('ID ↓')).toBeTruthy();
-    expect(getByText('French ×')).toBeTruthy();
+    expect(getByText('English, French ×')).toBeTruthy();
+    expect(getByText('Topic: Children ×')).toBeTruthy();
 
     fireEvent.press(getByTestId('open-sort-button'));
     expect(onOpenFilters).toHaveBeenCalledTimes(1);
@@ -58,10 +64,24 @@ describe('FilterBar', () => {
     fireEvent.press(getByTestId('active-language-pill'));
     expect(onClearLanguage).toHaveBeenCalledTimes(1);
 
+    fireEvent.press(getByTestId('active-topic-pill'));
+    expect(onClearTopic).toHaveBeenCalledTimes(1);
+
     fireEvent.press(getByTestId('active-sort-pill'));
     expect(onClearSort).toHaveBeenCalledTimes(1);
 
     fireEvent.press(getByTestId('toolbar-reset-button'));
     expect(onResetAll).toHaveBeenCalledTimes(1);
+
+    rerender(
+      <FilterBar
+        selectedSort={API_SORT_VALUES.POPULAR}
+        selectedLanguage="de,en,fr"
+        onOpenFilters={onOpenFilters}
+        onClearSort={onClearSort}
+        onClearLanguage={onClearLanguage}
+      />,
+    );
+    expect(getByText('3 Languages ×')).toBeTruthy();
   });
 });

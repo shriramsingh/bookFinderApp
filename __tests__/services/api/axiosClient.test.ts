@@ -24,14 +24,21 @@ describe('axiosClient & apiError', () => {
     expect(client.defaults.timeout).toBe(API_CONFIG.TIMEOUT_MS);
   });
 
-  it('serializes spaces as %20 instead of + in query URLs', () => {
+  it('serializes spaces as %20 and preserves literal commas in query URLs', () => {
     const client = createApiClient();
     const uri = client.getUri({
       url: '/books/',
-      params: { search: 'sherlock holmes', page: 2 },
+      params: {
+        search: 'sherlock holmes',
+        languages: 'en,fr',
+        ids: '1342,11,84',
+        page: 2,
+      },
     });
 
-    expect(uri).toBe('https://gutendex.com/books/?search=sherlock%20holmes&page=2');
+    expect(uri).toBe(
+      'https://gutendex.com/books/?search=sherlock%20holmes&languages=en,fr&ids=1342,11,84&page=2',
+    );
   });
 
   it('strips undefined, null, and empty string params in request interceptor', async () => {

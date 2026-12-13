@@ -120,5 +120,26 @@ describe('ListStateView', () => {
     expect(getByText(STRINGS.states.errorHeadings.NOT_FOUND)).toBeTruthy();
     expect(getByText(STRINGS.states.emptyForQuery('missing-title'))).toBeTruthy();
     expect(queryByTestId('initial-retry-button')).toBeNull();
+
+    const onClearFiltersOnly = jest.fn();
+    rerender(
+      <ListStateView
+        variant="error"
+        query="alice"
+        error={{
+          code: 'SERVER',
+          status: 503,
+          message: STRINGS.errors.server(503),
+          isRetryable: true,
+        }}
+        onRetry={onRetry}
+        onClearFiltersOnly={onClearFiltersOnly}
+        onResetFilters={onResetFilters}
+      />,
+    );
+
+    fireEvent.press(getByTestId('clear-filters-only-button'));
+    expect(onClearFiltersOnly).toHaveBeenCalledTimes(1);
+    expect(getByTestId('error-reset-button')).toBeTruthy();
   });
 });
