@@ -1,22 +1,28 @@
 import React from 'react';
-import { Pressable, ScrollView, StyleSheet, Text, View } from 'react-native';
+import { Pressable, StyleSheet, Text, View } from 'react-native';
 import {
   API_SORT_VALUES,
   BOOK_CARD_LAYOUT,
   BookSortOption,
-  LANGUAGE_ALL_VALUE,
   SORT_OPTIONS,
   STRINGS,
+  TOPIC_ALL_VALUE,
 } from '../../../constants';
 import { formatLanguageName } from '../../../shared/utils/formatters';
 import { borderWidth, colors, radius, spacing, typography } from '../../../theme';
+import {
+  normalizeTopicFilter,
+  parseLanguageFilterList,
+} from '../utils/bookSearchHelpers';
 
 interface FilterBarProps {
   selectedSort: BookSortOption;
   selectedLanguage: string;
+  selectedTopic?: string;
   onOpenFilters: () => void;
   onClearSort: () => void;
   onClearLanguage: () => void;
+  onClearTopic?: () => void;
   onResetAll?: () => void;
 }
 
@@ -24,173 +30,219 @@ export const FilterBar: React.FC<FilterBarProps> = React.memo(
   ({
     selectedSort,
     selectedLanguage,
+    selectedTopic = TOPIC_ALL_VALUE,
     onOpenFilters,
     onClearSort,
     onClearLanguage,
+    onClearTopic,
     onResetAll,
   }) => {
+    const selectedLanguageCodes = parseLanguageFilterList(selectedLanguage);
+    const normalizedTopic = normalizeTopicFilter(selectedTopic);
     const hasCustomSort = selectedSort !== API_SORT_VALUES.POPULAR;
-    const hasCustomLanguage = selectedLanguage !== LANGUAGE_ALL_VALUE;
-    const activeCount = (hasCustomSort ? 1 : 0) + (hasCustomLanguage ? 1 : 0);
+    const hasCustomLanguage = selectedLanguageCodes.length > 0;
+    const hasCustomTopic = normalizedTopic !== TOPIC_ALL_VALUE;
+    const activeCount =
+      (hasCustomSort ? 1 : 0) +
+      (hasCustomLanguage ? 1 : 0) +
+      (hasCustomTopic ? 1 : 0);
 
     const activeSortOption = SORT_OPTIONS.find(
       option => option.value === selectedSort,
     );
     const sortLabel = activeSortOption?.label ?? STRINGS.filters.sort.popular;
-    const languageLabel = formatLanguageName(selectedLanguage);
+    const languageLabel =
+      selectedLanguageCodes.length <= 2
+        ? selectedLanguageCodes.map(formatLanguageName).join(', ')
+        : STRINGS.filters.languagesCountSummary(selectedLanguageCodes.length);
+    const topicLabel =
+      STRINGS.filters.topicLabels[normalizedTopic] ?? normalizedTopic;
+    const hasSecondaryChips =
+      hasCustomLanguage || (hasCustomTopic && Boolean(onClearTopic));
 
     return (
-      <ScrollView
-        horizontal
-        showsHorizontalScrollIndicator={false}
-        keyboardShouldPersistTaps="handled"
-        contentContainerStyle={styles.row}
-        testID="filter-toolbar">
-        <Pressable
-          testID="open-filters-button"
-          onPress={onOpenFilters}
-          style={({ pressed }) => [
-            styles.triggerPill,
-            activeCount > 0 && styles.triggerPillActive,
-            pressed && styles.pressed,
-          ]}
-          accessibilityRole="button">
-          <View style={styles.filterIcon} accessible={false}>
-            <View
-              style={[
-                styles.filterIconLineTop,
-                activeCount > 0 && styles.filterIconLineActive,
-              ]}
-            />
-            <View
-              style={[
-                styles.filterIconLineMid,
-                activeCount > 0 && styles.filterIconLineActive,
-              ]}
-            />
-            <View
-              style={[
-                styles.filterIconLineBot,
-                activeCount > 0 && styles.filterIconLineActive,
-              ]}
-            />
-          </View>
-          <Text
-            style={[
-              styles.triggerText,
-              activeCount > 0 && styles.triggerTextActive,
-            ]}
-            maxFontSizeMultiplier={BOOK_CARD_LAYOUT.MAX_FONT_SCALE}>
-            {STRINGS.filters.filtersButtonLabel}
-          </Text>
-          {activeCount > 0 && (
-            <View style={styles.countBadge} testID="active-filter-count">
-              <Text style={styles.countBadgeText}>{activeCount}</Text>
-            </View>
-          )}
-        </Pressable>
-
-        {hasCustomSort ? (
-          <View style={styles.activeSortContainer}>
+      <View style={styles.toolbar} testID="filter-toolbar">
+        <View style={styles.controlsRow}>
+          <View style={styles.controlsLeft}>
             <Pressable
-              testID="open-sort-button"
+              testID="open-filters-button"
               onPress={onOpenFilters}
               style={({ pressed }) => [
-                styles.activeSortTrigger,
+                styles.triggerPill,
+                activeCount > 0 && styles.triggerPillActive,
                 pressed && styles.pressed,
               ]}
               accessibilityRole="button">
+              <View style={styles.filterIcon} accessible={false}>
+                <View
+                  style={[
+                    styles.filterIconLineTop,
+                    activeCount > 0 && styles.filterIconLineActive,
+                  ]}
+                />
+                <View
+                  style={[
+                    styles.filterIconLineMid,
+                    activeCount > 0 && styles.filterIconLineActive,
+                  ]}
+                />
+                <View
+                  style={[
+                    styles.filterIconLineBot,
+                    activeCount > 0 && styles.filterIconLineActive,
+                  ]}
+                />
+              </View>
               <Text
-                style={styles.activeSortPrefix}
+                style={[
+                  styles.triggerText,
+                  activeCount > 0 && styles.triggerTextActive,
+                ]}
                 maxFontSizeMultiplier={BOOK_CARD_LAYOUT.MAX_FONT_SCALE}>
-                {STRINGS.filters.sortPrefixLabel}
+                {STRINGS.filters.filtersButtonLabel}
               </Text>
-              <Text
-                style={styles.activeChipText}
-                maxFontSizeMultiplier={BOOK_CARD_LAYOUT.MAX_FONT_SCALE}>
-                {sortLabel}
-              </Text>
+              {activeCount > 0 && (
+                <View style={styles.countBadge} testID="active-filter-count">
+                  <Text style={styles.countBadgeText}>{activeCount}</Text>
+                </View>
+              )}
             </Pressable>
-            <View style={styles.splitDivider} />
+
+            {hasCustomSort ? (
+              <View style={styles.activeSortContainer}>
+                <Pressable
+                  testID="open-sort-button"
+                  onPress={onOpenFilters}
+                  style={({ pressed }) => [
+                    styles.activeSortTrigger,
+                    pressed && styles.pressed,
+                  ]}
+                  accessibilityRole="button">
+                  <Text
+                    style={styles.activeSortPrefix}
+                    maxFontSizeMultiplier={BOOK_CARD_LAYOUT.MAX_FONT_SCALE}>
+                    {STRINGS.filters.sortPrefixLabel}
+                  </Text>
+                  <Text
+                    style={styles.activeChipText}
+                    maxFontSizeMultiplier={BOOK_CARD_LAYOUT.MAX_FONT_SCALE}>
+                    {sortLabel}
+                  </Text>
+                </Pressable>
+                <View style={styles.splitDivider} />
+                <Pressable
+                  testID="active-sort-pill"
+                  onPress={onClearSort}
+                  style={({ pressed }) => [
+                    styles.splitClearButton,
+                    pressed && styles.pressed,
+                  ]}
+                  hitSlop={spacing.xs}
+                  accessibilityRole="button"
+                  accessibilityLabel={
+                    STRINGS.filters.clearSortAccessibilityLabel
+                  }>
+                  <Text
+                    style={styles.activeChipText}
+                    maxFontSizeMultiplier={BOOK_CARD_LAYOUT.MAX_FONT_SCALE}>
+                    ×
+                  </Text>
+                </Pressable>
+              </View>
+            ) : (
+              <Pressable
+                testID="open-sort-button"
+                onPress={onOpenFilters}
+                style={({ pressed }) => [
+                  styles.triggerPill,
+                  pressed && styles.pressed,
+                ]}
+                accessibilityRole="button">
+                <Text
+                  style={styles.triggerMutedPrefix}
+                  maxFontSizeMultiplier={BOOK_CARD_LAYOUT.MAX_FONT_SCALE}>
+                  {STRINGS.filters.sortPrefixLabel}
+                </Text>
+                <Text
+                  style={styles.triggerText}
+                  maxFontSizeMultiplier={BOOK_CARD_LAYOUT.MAX_FONT_SCALE}>
+                  {`${sortLabel} ▾`}
+                </Text>
+              </Pressable>
+            )}
+          </View>
+
+          {onResetAll && activeCount > 0 && (
             <Pressable
-              testID="active-sort-pill"
-              onPress={onClearSort}
+              testID="toolbar-reset-button"
+              onPress={onResetAll}
               style={({ pressed }) => [
-                styles.splitClearButton,
+                styles.resetLink,
                 pressed && styles.pressed,
               ]}
               hitSlop={spacing.xs}
-              accessibilityRole="button"
-              accessibilityLabel={STRINGS.filters.clearSortAccessibilityLabel}>
+              accessibilityRole="button">
               <Text
-                style={styles.activeChipText}
+                style={styles.resetLinkText}
                 maxFontSizeMultiplier={BOOK_CARD_LAYOUT.MAX_FONT_SCALE}>
-                ×
+                {STRINGS.filters.clearButtonLabel}
               </Text>
             </Pressable>
+          )}
+        </View>
+
+        {hasSecondaryChips && (
+          <View style={styles.activeChipsRow} testID="active-chips-row">
+            {hasCustomLanguage && (
+              <Pressable
+                testID="active-language-pill"
+                onPress={onClearLanguage}
+                style={({ pressed }) => [
+                  styles.activeChip,
+                  pressed && styles.pressed,
+                ]}
+                accessibilityRole="button"
+                accessibilityLabel={
+                  STRINGS.filters.clearLanguageAccessibilityLabel
+                }>
+                <Text
+                  style={styles.activeChipText}
+                  numberOfLines={1}
+                  maxFontSizeMultiplier={BOOK_CARD_LAYOUT.MAX_FONT_SCALE}>
+                  {`${languageLabel} ×`}
+                </Text>
+              </Pressable>
+            )}
+
+            {hasCustomTopic && onClearTopic && (
+              <Pressable
+                testID="active-topic-pill"
+                onPress={onClearTopic}
+                style={({ pressed }) => [
+                  styles.activeChip,
+                  pressed && styles.pressed,
+                ]}
+                accessibilityRole="button"
+                accessibilityLabel={
+                  STRINGS.filters.clearTopicAccessibilityLabel
+                }>
+                <Text
+                  style={styles.activeChipText}
+                  numberOfLines={1}
+                  maxFontSizeMultiplier={BOOK_CARD_LAYOUT.MAX_FONT_SCALE}>
+                  {`${STRINGS.filters.topicChipPrefix} ${topicLabel} ×`}
+                </Text>
+              </Pressable>
+            )}
           </View>
-        ) : (
-          <Pressable
-            testID="open-sort-button"
-            onPress={onOpenFilters}
-            style={({ pressed }) => [
-              styles.triggerPill,
-              pressed && styles.pressed,
-            ]}
-            accessibilityRole="button">
-            <Text
-              style={styles.triggerMutedPrefix}
-              maxFontSizeMultiplier={BOOK_CARD_LAYOUT.MAX_FONT_SCALE}>
-              {STRINGS.filters.sortPrefixLabel}
-            </Text>
-            <Text
-              style={styles.triggerText}
-              maxFontSizeMultiplier={BOOK_CARD_LAYOUT.MAX_FONT_SCALE}>
-              {`${sortLabel} ▾`}
-            </Text>
-          </Pressable>
         )}
-
-        {hasCustomLanguage && (
-          <Pressable
-            testID="active-language-pill"
-            onPress={onClearLanguage}
-            style={({ pressed }) => [
-              styles.activeChip,
-              pressed && styles.pressed,
-            ]}
-            accessibilityRole="button"
-            accessibilityLabel={STRINGS.filters.clearLanguageAccessibilityLabel}>
-            <Text
-              style={styles.activeChipText}
-              maxFontSizeMultiplier={BOOK_CARD_LAYOUT.MAX_FONT_SCALE}>
-              {`${languageLabel} ×`}
-            </Text>
-          </Pressable>
-        )}
-
-        {onResetAll && activeCount > 0 && (
-          <Pressable
-            testID="toolbar-reset-button"
-            onPress={onResetAll}
-            style={({ pressed }) => [
-              styles.resetLink,
-              pressed && styles.pressed,
-            ]}
-            accessibilityRole="button">
-            <Text
-              style={styles.resetLinkText}
-              maxFontSizeMultiplier={BOOK_CARD_LAYOUT.MAX_FONT_SCALE}>
-              {STRINGS.filters.clearButtonLabel}
-            </Text>
-          </Pressable>
-        )}
-      </ScrollView>
+      </View>
     );
   },
 );
 
 const PILL_MIN_HEIGHT = 36;
+const ACTIVE_CHIP_MIN_HEIGHT = 32;
 const INNER_SEGMENT_HEIGHT = 34;
 const FILTER_ICON_WIDTH = 14;
 const FILTER_ICON_HEIGHT = 12;
@@ -199,11 +251,28 @@ const COUNT_BADGE_SIZE = 18;
 const DIVIDER_HEIGHT = 16;
 
 const styles = StyleSheet.create({
-  row: {
+  toolbar: {
+    gap: spacing.xs,
+    paddingVertical: spacing.xxs,
+  },
+  controlsRow: {
     flexDirection: 'row',
     alignItems: 'center',
+    justifyContent: 'space-between',
     gap: spacing.sm,
-    paddingVertical: spacing.xxs,
+  },
+  controlsLeft: {
+    flex: 1,
+    flexDirection: 'row',
+    flexWrap: 'wrap',
+    alignItems: 'center',
+    gap: spacing.sm,
+  },
+  activeChipsRow: {
+    flexDirection: 'row',
+    flexWrap: 'wrap',
+    alignItems: 'center',
+    gap: spacing.xs,
   },
   triggerPill: {
     minHeight: PILL_MIN_HEIGHT,
@@ -275,7 +344,8 @@ const styles = StyleSheet.create({
     lineHeight: 13,
   },
   activeChip: {
-    minHeight: PILL_MIN_HEIGHT,
+    minHeight: ACTIVE_CHIP_MIN_HEIGHT,
+    maxWidth: '100%',
     flexDirection: 'row',
     alignItems: 'center',
     paddingHorizontal: spacing.md,
@@ -328,6 +398,7 @@ const styles = StyleSheet.create({
     minHeight: PILL_MIN_HEIGHT,
     justifyContent: 'center',
     paddingHorizontal: spacing.sm,
+    flexShrink: 0,
   },
   resetLinkText: {
     ...typography.caption,

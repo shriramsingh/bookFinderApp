@@ -14,15 +14,24 @@ import {
   LANGUAGE_OPTIONS,
   SORT_OPTIONS,
   STRINGS,
+  TOPIC_ALL_VALUE,
+  TOPIC_OPTIONS,
 } from '../../../constants';
 import { BottomSheetModal } from '../../../shared/components/BottomSheetModal';
 import { borderWidth, colors, radius, spacing, typography } from '../../../theme';
 import { BookSearchFilters } from '../hooks/useBookSearch';
+import {
+  normalizeLanguageFilter,
+  normalizeTopicFilter,
+  parseLanguageFilterList,
+  toggleLanguageFilterValue,
+} from '../utils/bookSearchHelpers';
 
 interface FilterSortModalProps {
   visible: boolean;
   selectedSort: BookSortOption;
   selectedLanguage: string;
+  selectedTopic?: string;
   onApply: (filters: BookSearchFilters) => void;
   onClose: () => void;
 }
@@ -31,25 +40,45 @@ const RADIO_OUTER_SIZE = 20;
 const RADIO_INNER_SIZE = 10;
 
 export const FilterSortModal: React.FC<FilterSortModalProps> = React.memo(
-  ({ visible, selectedSort, selectedLanguage, onApply, onClose }) => {
+  ({
+    visible,
+    selectedSort,
+    selectedLanguage,
+    selectedTopic = TOPIC_ALL_VALUE,
+    onApply,
+    onClose,
+  }) => {
     const [draftSort, setDraftSort] = useState<BookSortOption>(selectedSort);
-    const [draftLanguage, setDraftLanguage] = useState<string>(selectedLanguage);
+    const [draftLanguage, setDraftLanguage] = useState<string>(
+      normalizeLanguageFilter(selectedLanguage),
+    );
+    const [draftTopic, setDraftTopic] = useState<string>(
+      normalizeTopicFilter(selectedTopic),
+    );
 
     useEffect(() => {
       if (visible) {
         setDraftSort(selectedSort);
-        setDraftLanguage(selectedLanguage);
+        setDraftLanguage(normalizeLanguageFilter(selectedLanguage));
+        setDraftTopic(normalizeTopicFilter(selectedTopic));
       }
-    }, [visible, selectedSort, selectedLanguage]);
+    }, [visible, selectedSort, selectedLanguage, selectedTopic]);
 
+    const selectedLanguageCodes = parseLanguageFilterList(draftLanguage);
     const hasDraftFilters =
       draftSort !== API_SORT_VALUES.POPULAR ||
-      draftLanguage !== LANGUAGE_ALL_VALUE;
+      selectedLanguageCodes.length > 0 ||
+      draftTopic !== TOPIC_ALL_VALUE;
+
+    const handleToggleLanguage = (value: string) => {
+      setDraftLanguage(prev => toggleLanguageFilterValue(prev, value));
+    };
 
     const handleResetAll = () => {
       onApply({
         sort: API_SORT_VALUES.POPULAR,
         language: LANGUAGE_ALL_VALUE,
+        topic: TOPIC_ALL_VALUE,
       });
       onClose();
     };
@@ -57,7 +86,8 @@ export const FilterSortModal: React.FC<FilterSortModalProps> = React.memo(
     const handleApply = () => {
       onApply({
         sort: draftSort,
-        language: draftLanguage,
+        language: normalizeLanguageFilter(draftLanguage),
+        topic: normalizeTopicFilter(draftTopic),
       });
       onClose();
     };
@@ -69,10 +99,12 @@ export const FilterSortModal: React.FC<FilterSortModalProps> = React.memo(
         testID="filter-sort-modal"
         closeButtonTestID="close-filter-modal-button"
         closeAccessibilityLabel={STRINGS.filters.closeAccessibilityLabel}
-        headerTitle={STRINGS.filters.modalTitle}>
+        headerTitle={STRINGS.filters.modalTitle}
+        fillHeight>
         {visible && (
           <>
             <ScrollView
+              style={styles.scrollArea}
               showsVerticalScrollIndicator={false}
               contentContainerStyle={styles.scrollContent}>
               <View style={styles.section}>
@@ -130,25 +162,64 @@ export const FilterSortModal: React.FC<FilterSortModalProps> = React.memo(
                 <Text style={styles.sectionTitle}>
                   {STRINGS.filters.languageSectionTitle}
                 </Text>
-                <View style={styles.languageGrid}>
+                <View style={styles.chipGrid}>
                   {LANGUAGE_OPTIONS.map(option => {
-                    const active = option.value === draftLanguage;
+                    const active =
+                      option.value === LANGUAGE_ALL_VALUE
+                        ? selectedLanguageCodes.length === 0
+                        : selectedLanguageCodes.includes(option.value);
                     return (
                       <Pressable
                         key={option.value}
                         testID={`language-chip-${option.value}`}
-                        onPress={() => setDraftLanguage(option.value)}
+                        onPress={() => handleToggleLanguage(option.value)}
                         style={({ pressed }) => [
-                          styles.languageChip,
-                          active && styles.languageChipActive,
+                          styles.chip,
+                          active && styles.chipActive,
                           pressed && styles.pressed,
                         ]}
                         accessibilityRole="button"
                         accessibilityState={{ selected: active }}>
                         <Text
                           style={[
-                            styles.languageChipText,
-                            active && styles.languageChipTextActive,
+                            styles.chipText,
+                            active && styles.chipTextActive,
+                          ]}
+                          maxFontSizeMultiplier={
+                            BOOK_CARD_LAYOUT.MAX_FONT_SCALE
+                          }>
+                          {option.label}
+                        </Text>
+                      </Pressable>
+                    );
+                  })}
+                </View>
+              </View>
+
+              <View style={styles.section}>
+                <Text style={styles.sectionTitle}>
+                  {STRINGS.filters.topicSectionTitle}
+                </Text>
+                <View style={styles.chipGrid}>
+                  {TOPIC_OPTIONS.map(option => {
+                    const active = option.value === draftTopic;
+                    const chipKey = option.value || 'all';
+                    return (
+                      <Pressable
+                        key={chipKey}
+                        testID={`topic-chip-${chipKey}`}
+                        onPress={() => setDraftTopic(option.value)}
+                        style={({ pressed }) => [
+                          styles.chip,
+                          active && styles.chipActive,
+                          pressed && styles.pressed,
+                        ]}
+                        accessibilityRole="button"
+                        accessibilityState={{ selected: active }}>
+                        <Text
+                          style={[
+                            styles.chipText,
+                            active && styles.chipTextActive,
                           ]}
                           maxFontSizeMultiplier={
                             BOOK_CARD_LAYOUT.MAX_FONT_SCALE
@@ -203,6 +274,9 @@ export const FilterSortModal: React.FC<FilterSortModalProps> = React.memo(
 );
 
 const styles = StyleSheet.create({
+  scrollArea: {
+    flex: 1,
+  },
   scrollContent: {
     paddingVertical: spacing.lg,
     gap: spacing.xl,
@@ -268,12 +342,12 @@ const styles = StyleSheet.create({
     borderRadius: RADIO_INNER_SIZE / 2,
     backgroundColor: colors.primary,
   },
-  languageGrid: {
+  chipGrid: {
     flexDirection: 'row',
     flexWrap: 'wrap',
     gap: spacing.sm,
   },
-  languageChip: {
+  chip: {
     paddingHorizontal: spacing.md,
     paddingVertical: spacing.sm,
     borderRadius: radius.pill,
@@ -281,19 +355,20 @@ const styles = StyleSheet.create({
     borderColor: colors.border,
     backgroundColor: colors.surfaceMuted,
   },
-  languageChipActive: {
+  chipActive: {
     backgroundColor: colors.primaryLight,
     borderColor: colors.primary,
   },
-  languageChipText: {
+  chipText: {
     ...typography.body,
     color: colors.textSecondary,
   },
-  languageChipTextActive: {
+  chipTextActive: {
     color: colors.primary,
     fontWeight: '600',
   },
   footer: {
+    flexShrink: 0,
     flexDirection: 'row',
     gap: spacing.md,
     paddingTop: spacing.md,

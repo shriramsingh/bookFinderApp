@@ -22,6 +22,7 @@ interface ListStateViewProps {
   query?: string;
   error?: UiErrorState | null;
   onRetry?: () => void;
+  onClearFiltersOnly?: () => void;
   onResetFilters?: () => void;
 }
 
@@ -112,8 +113,71 @@ function getEmptySubtitle(query: string): string {
 }
 
 export const ListStateView: React.FC<ListStateViewProps> = React.memo(
-  ({ variant, query = '', error, onRetry, onResetFilters }) => {
+  ({
+    variant,
+    query = '',
+    error,
+    onRetry,
+    onClearFiltersOnly,
+    onResetFilters,
+  }) => {
     const [slowStage, setSlowStage] = useState<0 | 1 | 2>(0);
+
+    const renderActionButtons = (
+      retryTestID: string,
+      resetTestID: string,
+      canRetry: boolean,
+    ) => (
+      <>
+        {canRetry && onRetry && (
+          <Pressable
+            testID={retryTestID}
+            onPress={onRetry}
+            style={({ pressed }) => [
+              styles.primaryButton,
+              pressed && styles.buttonPressed,
+            ]}
+            accessibilityRole="button">
+            <Text style={styles.primaryButtonText}>
+              {STRINGS.states.retryCta}
+            </Text>
+          </Pressable>
+        )}
+        {onClearFiltersOnly && (
+          <Pressable
+            testID="clear-filters-only-button"
+            onPress={onClearFiltersOnly}
+            style={({ pressed }) => [
+              styles.secondaryButton,
+              pressed && styles.buttonPressed,
+            ]}
+            accessibilityRole="button">
+            <Text style={styles.secondaryButtonText}>
+              {STRINGS.states.clearFiltersOnlyCta}
+            </Text>
+          </Pressable>
+        )}
+        {onResetFilters && (
+          <Pressable
+            testID={resetTestID}
+            onPress={onResetFilters}
+            style={({ pressed }) => [
+              onClearFiltersOnly ? styles.tertiaryLink : styles.secondaryButton,
+              pressed && styles.buttonPressed,
+            ]}
+            accessibilityRole="button">
+            <Text
+              style={
+                onClearFiltersOnly
+                  ? styles.tertiaryLinkText
+                  : styles.secondaryButtonText
+              }>
+              {STRINGS.states.resetFiltersCta}
+            </Text>
+          </Pressable>
+        )}
+      </>
+    );
 
     useEffect(() => {
       if (variant !== 'loading') {
@@ -194,33 +258,10 @@ export const ListStateView: React.FC<ListStateViewProps> = React.memo(
             <Text style={styles.subtitle} testID="state-error-message">
               {subtitle}
             </Text>
-            {canRetry && onRetry && (
-              <Pressable
-                testID="initial-retry-button"
-                onPress={onRetry}
-                style={({ pressed }) => [
-                  styles.primaryButton,
-                  pressed && styles.buttonPressed,
-                ]}
-                accessibilityRole="button">
-                <Text style={styles.primaryButtonText}>
-                  {STRINGS.states.retryCta}
-                </Text>
-              </Pressable>
-            )}
-            {onResetFilters && (
-              <Pressable
-                testID="error-reset-button"
-                onPress={onResetFilters}
-                style={({ pressed }) => [
-                  styles.secondaryButton,
-                  pressed && styles.buttonPressed,
-                ]}
-                accessibilityRole="button">
-                <Text style={styles.secondaryButtonText}>
-                  {STRINGS.states.resetFiltersCta}
-                </Text>
-              </Pressable>
+            {renderActionButtons(
+              'initial-retry-button',
+              'error-reset-button',
+              canRetry,
             )}
           </View>
         </ScrollView>
@@ -237,33 +278,10 @@ export const ListStateView: React.FC<ListStateViewProps> = React.memo(
         <View style={styles.inner} testID="state-empty">
           <Text style={styles.title}>{STRINGS.states.emptyTitle}</Text>
           <Text style={styles.subtitle}>{subtitle}</Text>
-          {onRetry && (
-            <Pressable
-              testID="empty-retry-button"
-              onPress={onRetry}
-              style={({ pressed }) => [
-                styles.primaryButton,
-                pressed && styles.buttonPressed,
-              ]}
-              accessibilityRole="button">
-              <Text style={styles.primaryButtonText}>
-                {STRINGS.states.retryCta}
-              </Text>
-            </Pressable>
-          )}
-          {onResetFilters && (
-            <Pressable
-              testID="empty-reset-button"
-              onPress={onResetFilters}
-              style={({ pressed }) => [
-                styles.secondaryButton,
-                pressed && styles.buttonPressed,
-              ]}
-              accessibilityRole="button">
-              <Text style={styles.secondaryButtonText}>
-                {STRINGS.states.resetFiltersCta}
-              </Text>
-            </Pressable>
+          {renderActionButtons(
+            'empty-retry-button',
+            'empty-reset-button',
+            Boolean(onRetry),
           )}
         </View>
       </ScrollView>
@@ -339,6 +357,15 @@ const styles = StyleSheet.create({
   secondaryButtonText: {
     ...typography.button,
     color: colors.primary,
+  },
+  tertiaryLink: {
+    paddingHorizontal: spacing.md,
+    paddingVertical: spacing.xs,
+  },
+  tertiaryLinkText: {
+    ...typography.caption,
+    color: colors.textMuted,
+    fontWeight: '600',
   },
   buttonPressed: {
     opacity: 0.8,

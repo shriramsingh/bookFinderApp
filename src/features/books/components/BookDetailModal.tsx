@@ -79,6 +79,7 @@ export const BookDetailModal: React.FC<BookDetailModalProps> = React.memo(
         }>
         {book && (
           <ScrollView
+            style={styles.scrollArea}
             showsVerticalScrollIndicator={false}
             contentContainerStyle={styles.scrollContent}>
             <View style={styles.heroRow}>
@@ -126,6 +127,21 @@ export const BookDetailModal: React.FC<BookDetailModalProps> = React.memo(
                 </Text>
               </View>
             </View>
+
+            {book.subjects && book.subjects.length > 0 && (
+              <View style={styles.subjectsBox} testID="book-detail-subjects">
+                <Text style={styles.sectionLabel}>
+                  {STRINGS.detailModal.subjectsTitle}
+                </Text>
+                <View style={styles.badgesWrap}>
+                  {book.subjects.map(subject => (
+                    <View key={subject} style={styles.subjectTag}>
+                      <Text style={styles.subjectTagText}>{subject}</Text>
+                    </View>
+                  ))}
+                </View>
+              </View>
+            )}
 
             <View style={[styles.actions, useRowActions && styles.actionsRow]}>
               {book.htmlReaderUrl && (
@@ -178,8 +194,12 @@ const styles = StyleSheet.create({
     ...typography.caption,
     color: colors.textMuted,
   },
+  scrollArea: {
+    flexShrink: 1,
+  },
   scrollContent: {
     paddingTop: spacing.lg,
+    paddingBottom: spacing.md,
     gap: spacing.lg,
   },
   heroRow: {
@@ -234,6 +254,24 @@ const styles = StyleSheet.create({
   statValue: {
     ...typography.cardTitle,
     color: colors.textPrimary,
+  },
+  subjectsBox: {
+    backgroundColor: colors.surfaceMuted,
+    borderRadius: radius.md,
+    padding: spacing.md,
+    gap: spacing.xs,
+  },
+  subjectTag: {
+    backgroundColor: colors.surface,
+    borderWidth: borderWidth.hairline,
+    borderColor: colors.border,
+    borderRadius: radius.sm,
+    paddingHorizontal: spacing.sm,
+    paddingVertical: spacing.xxs,
+  },
+  subjectTagText: {
+    ...typography.caption,
+    color: colors.textSecondary,
   },
   actions: {
     gap: spacing.sm,

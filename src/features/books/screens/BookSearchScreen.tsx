@@ -21,6 +21,7 @@ import {
   LANGUAGE_ALL_VALUE,
   RESPONSIVE_LAYOUT,
   STRINGS,
+  TOPIC_ALL_VALUE,
 } from '../../../constants';
 import { useResponsiveLayout } from '../../../shared/hooks/useResponsiveLayout';
 import { borderWidth, colors, radius, spacing, typography } from '../../../theme';
@@ -116,9 +117,11 @@ export const BookSearchScreen: React.FC = () => {
     setSearchQuery,
     sort,
     language,
+    topic,
     applyFilters,
     books,
     totalCount,
+    duplicatesRemoved,
     hasNextPage,
     isInitialLoading,
     isRefreshing,
@@ -155,19 +158,25 @@ export const BookSearchScreen: React.FC = () => {
 
   const handleClearSort = useCallback(() => {
     Keyboard.dismiss();
-    applyFilters({ sort: API_SORT_VALUES.POPULAR, language });
-  }, [applyFilters, language]);
+    applyFilters({ sort: API_SORT_VALUES.POPULAR, language, topic });
+  }, [applyFilters, language, topic]);
 
   const handleClearLanguage = useCallback(() => {
     Keyboard.dismiss();
-    applyFilters({ sort, language: LANGUAGE_ALL_VALUE });
-  }, [applyFilters, sort]);
+    applyFilters({ sort, language: LANGUAGE_ALL_VALUE, topic });
+  }, [applyFilters, sort, topic]);
+
+  const handleClearTopic = useCallback(() => {
+    Keyboard.dismiss();
+    applyFilters({ sort, language, topic: TOPIC_ALL_VALUE });
+  }, [applyFilters, language, sort]);
 
   const handleResetToolbarFilters = useCallback(() => {
     Keyboard.dismiss();
     applyFilters({
       sort: API_SORT_VALUES.POPULAR,
       language: LANGUAGE_ALL_VALUE,
+      topic: TOPIC_ALL_VALUE,
     });
   }, [applyFilters]);
 
@@ -226,10 +235,14 @@ export const BookSearchScreen: React.FC = () => {
     [],
   );
 
-  const hasActiveFilters =
-    searchQuery.trim().length > 0 ||
+  const hasSearchQuery = searchQuery.trim().length > 0;
+  const hasToolbarFilters =
     sort !== API_SORT_VALUES.POPULAR ||
-    language !== LANGUAGE_ALL_VALUE;
+    language !== LANGUAGE_ALL_VALUE ||
+    topic !== TOPIC_ALL_VALUE;
+  const hasActiveFilters = hasSearchQuery || hasToolbarFilters;
+  const clearFiltersOnlyHandler =
+    hasSearchQuery && hasToolbarFilters ? handleResetToolbarFilters : undefined;
 
   const renderEmptyComponent = useCallback(() => {
     if (isInitialLoading) {
@@ -243,6 +256,7 @@ export const BookSearchScreen: React.FC = () => {
           query={searchQuery}
           error={error}
           onRetry={handleRetryInitial}
+          onClearFiltersOnly={clearFiltersOnlyHandler}
           onResetFilters={hasActiveFilters ? handleResetFilters : undefined}
         />
       );
@@ -253,10 +267,12 @@ export const BookSearchScreen: React.FC = () => {
         variant="empty"
         query={searchQuery}
         onRetry={!hasActiveFilters ? handleRetryInitial : undefined}
+        onClearFiltersOnly={clearFiltersOnlyHandler}
         onResetFilters={hasActiveFilters ? handleResetFilters : undefined}
       />
     );
   }, [
+    clearFiltersOnlyHandler,
     error,
     handleResetFilters,
     handleRetryInitial,
@@ -329,9 +345,11 @@ export const BookSearchScreen: React.FC = () => {
             <FilterBar
               selectedSort={sort}
               selectedLanguage={language}
+              selectedTopic={topic}
               onOpenFilters={handleOpenFilters}
               onClearSort={handleClearSort}
               onClearLanguage={handleClearLanguage}
+              onClearTopic={handleClearTopic}
               onResetAll={handleResetToolbarFilters}
             />
           </View>
@@ -355,7 +373,12 @@ export const BookSearchScreen: React.FC = () => {
                 { paddingHorizontal: horizontalPadding },
               ]}
               testID="results-summary">
-              {STRINGS.results.summary(books.length, totalCount, searchQuery)}
+              {STRINGS.results.summary(
+                books.length,
+                totalCount,
+                searchQuery,
+                duplicatesRemoved,
+              )}
             </Text>
           )}
 
@@ -444,6 +467,7 @@ export const BookSearchScreen: React.FC = () => {
         visible={isFilterModalOpen}
         selectedSort={sort}
         selectedLanguage={language}
+        selectedTopic={topic}
         onApply={handleApplyFilters}
         onClose={handleCloseFilters}
       />

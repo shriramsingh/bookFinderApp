@@ -181,7 +181,14 @@ export const ToastHost: React.FC<ToastHostProps> = ({ position = 'top' }) => {
     <View
       pointerEvents="box-none"
       testID="toast-host"
-      style={[styles.host, verticalStyle]}>
+      style={[
+        styles.host,
+        verticalStyle,
+        {
+          left: Math.max(spacing.lg, insets.left),
+          right: Math.max(spacing.lg, insets.right),
+        },
+      ]}>
       {items.map(item => (
         <ToastBanner
           key={item.id}
